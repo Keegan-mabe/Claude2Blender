@@ -514,7 +514,7 @@ Composition the request includes `permissions` and `scene.layout`.
 ### Files
 
 ```
-Claude4Blender/
+Claude2Blender/
 ├── claude2blender/           the add-on (install this)
 │   ├── __init__.py           bl_info, registration
 │   ├── blender_manifest.toml extension manifest (Blender 5.0+)
