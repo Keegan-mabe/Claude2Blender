@@ -1,19 +1,23 @@
 schema_version = "1.0.0"
 
 id = "claude2blender"
-version = "0.5.0"
+version = "0.8.2"
 name = "Claude2Blender"
-tagline = "Prompt, selection and references for working with Claude"
-maintainer = "Talus"
+tagline = "Reviewable product studio workflows with Claude or Codex"
+maintainer = "Keegan O'Neill"
+website = "https://keegan-oneill.com"
 type = "add-on"
 
-blender_version_min = "4.2.0"
+blender_version_min = "5.0.0"
 
 license = ["SPDX:GPL-3.0-or-later"]
 
-tags = ["Interface", "Material", "Lighting"]
+tags = ["User Interface", "Material", "Lighting", "Render"]
 
 [permissions]
-files = "Reads reference images you pick and writes the last request to your Blender config folder"
-clipboard = "Copies the request for Claude Desktop to your clipboard (fallback)"
-network = "Runs your installed Claude Code CLI, which talks to Claude"
+files = "Reads your reference images and texture packs, writes temp files"
+clipboard = "Copies the request for Claude Desktop (optional fallback)"
+network = "Runs signed-in agent CLIs and a paired localhost companion"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "*.pyc", ".*"]

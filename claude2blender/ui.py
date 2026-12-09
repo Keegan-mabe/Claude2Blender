@@ -4,8 +4,8 @@ import time
 import bpy
 from bpy.types import Panel, UIList
 
-from . import bridge, claude_cli, history
-from .properties import PERMISSION_ITEMS, ROLE_ICONS, get_state, permissions_for
+from . import bridge, claude_cli, history, version
+from .properties import PERMISSION_ITEMS, ROLE_ICONS, active_modes, get_state, permissions_for
 from .references import icon_for
 
 CATEGORY = "Claude"
@@ -45,9 +45,22 @@ class C2B_PT_main(_Base, Panel):
     def draw_header(self, context):
         self.layout.label(icon="LIGHT_SUN")
 
+    def draw_header_preset(self, context):
+        row = self.layout.row()
+        row.active = False
+        row.label(text="v" + version.LOADED)
+
     def draw(self, context):
         layout = self.layout
         state = get_state(context)
+
+        if version.restart_needed():
+            box = layout.box()
+            col = box.column(align=True)
+            col.alert = True
+            col.label(text=f"Version {version.installed()} is installed", icon="ERROR")
+            col.label(text=f"but {version.LOADED} is still running.")
+            col.label(text="Quit and reopen Blender to finish updating.")
 
         # Optional Claude Desktop fallback (through the Blender MCP add-on). Generate with
         # Claude doesn't need it, so nothing is shown when that add-on isn't installed.
@@ -62,10 +75,36 @@ class C2B_PT_main(_Base, Panel):
             layout.separator(factor=0.5)
 
         col = layout.column(align=True)
-        col.label(text="Mode")
-        col.row(align=True).prop(state, "mode", expand=True)
-        if state.mode != "MATERIAL":
-            _draw_permissions(col, context, state)
+        modes = active_modes(state)
+        col.label(text="Mode" if len(modes) == 1 else "Modes (combined in one request)")
+        # Toggles: click one for a single mode, or turn on several to combine them.
+        col.row(align=True).prop(state, "modes", expand=True)
+        if "MATERIAL" in modes:
+            row = col.row(align=True)
+            row.prop(state, "preset", text="", icon="MATERIAL")
+            row.operator("claude2blender.stage_preset", text="Use Preset", icon="IMPORT")
+        if "ENVIRONMENT" in modes:
+            row = col.row(align=True)
+            row.prop(state, "studio_style", text="", icon="LIGHT_AREA")
+            row.operator("claude2blender.stage_style", text="Use Style", icon="IMPORT")
+            from . import operators as _ops
+            row = col.row(align=True)
+            if _ops.match_running():
+                row.label(text=state.status or "Measuring…", icon="TIME")
+                row.operator("claude2blender.cancel_measure", text="", icon="CANCEL")
+            else:
+                row.operator("claude2blender.measure_lighting", text="Measure Lighting from Reference",
+                             icon="LIGHT_AREA")
+        scene_modes = [m for m in modes if m != "MATERIAL"]
+        for mode in scene_modes:
+            _draw_permissions(col, context, state, mode, titled=len(scene_modes) > 1)
+        hint = col.column(align=True)
+        hint.scale_y = 0.8
+        hint.active = False
+        if len(modes) > 1:
+            hint.label(text="One request, one Apply, one Undo for all of it", icon="INFO")
+        else:
+            hint.label(text="Shift+click another mode to combine them", icon="INFO")
 
         layout.separator(factor=0.5)
 
@@ -97,16 +136,18 @@ class C2B_PT_main(_Base, Panel):
             sub = layout.column()
             sub.scale_y = 0.8
             sub.label(text=f"Last sent {state.request_summary}", icon="CHECKMARK")
-        if state.status and state.gen_status == "IDLE":
-            sub = layout.column()
+        if state.status and state.gen_status == "IDLE" and not state.status.startswith(PROBLEM_PREFIXES):
+            sub = layout.column(align=True)
             sub.scale_y = 0.8
-            sub.label(text=state.status, icon="INFO")
+            for i, line in enumerate(claude_cli.wrap(state.status, _text_width(context) - 4)[:4]):
+                sub.label(text=line, icon="INFO" if i == 0 else "BLANK1")
 
 
-def _draw_permissions(layout, context, state):
-    """Compact 'Allowed changes' row; expands into toggles."""
-    group = state.perm_env if state.mode == "ENVIRONMENT" else state.perm_comp
-    perms = permissions_for(state)
+def _draw_permissions(layout, context, state, mode=None, titled=False):
+    """Compact 'Allowed changes' row for one scene mode; expands into toggles."""
+    mode = mode or state.mode
+    group = state.perm_env if mode == "ENVIRONMENT" else state.perm_comp
+    perms = permissions_for(state, mode)
     on = [label for key, label, *_ in PERMISSION_ITEMS if perms[key]]
     box = layout.box()
     col = box.column(align=True)
@@ -116,14 +157,21 @@ def _draw_permissions(layout, context, state):
     sub = row.row(align=True)
     sub.scale_y = 0.9
     summary = ", ".join(on) if on else "nothing"
-    sub.label(text=f"Allowed: {summary}" if len(summary) < 44 else f"Allowed: {len(on)} of {len(PERMISSION_ITEMS)}")
+    head = f"{mode.title()} may change" if titled else "Allowed"
+    sub.label(text=f"{head}: {summary}" if len(summary) < 44 - len(head) + 7
+              else f"{head}: {len(on)} of {len(PERMISSION_ITEMS)}")
     if not state.show_permissions:
         return
     grid = col.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
     for key, label, icon, _desc in PERMISSION_ITEMS:
         grid.prop(group, key, text=label, icon=icon, toggle=True)
+    if perms.get("visibility"):
+        sub = col.column(align=True)
+        sub.scale_y = 0.8
+        sub.active = False
+        sub.label(text="Claude may hide or show your objects", icon="HIDE_OFF")
     moves = perms["positions"] or perms["rotations"] or perms["spacing"]
-    if state.mode == "COMPOSITION" or moves:
+    if mode == "COMPOSITION" or moves:
         col.separator(factor=0.4)
         col.prop(group, "full_assembly", text="Full assembly (any object may move)", icon="OUTLINER_COLLECTION")
     hint = col.column(align=True)
@@ -148,12 +196,36 @@ GEN_ICONS = {"CONNECTING": "SORTTIME", "PROCESSING": "TIME", "COMPLETED": "CHECK
 
 def _draw_generate(layout, context, state):
     running = claude_cli.busy()
+    row = layout.row()
+    row.enabled = not running
+    row.prop(state, "backend")
+    p = claude_cli.prefs()
+    if p is not None:
+        sub = layout.column(align=True)
+        sub.enabled = not running
+        claude_cli.draw_model_choice(sub, p, state.backend)
+    if state.gen_error_kind == "quota":
+        other = "claude" if state.backend == "codex" else "codex"
+        row = layout.row()
+        row.operator("claude2blender.switch_backend", text=f"{state.backend.title()} limit reached — switch to {other.title()}")
+    from . import project_state
+    turns = project_state.current().data["conversation"][-6:]
+    if turns:
+        box = layout.box()
+        box.label(text="Conversation")
+        for turn in turns:
+            who = "You"
+            if turn["role"] != "user":
+                who = (turn.get("backend") or "Agent").title()
+                if turn.get("model_label"):
+                    who += f" ({turn['model_label']})"
+            box.label(text=who + ": " + turn["text"][:120])
     row = layout.row(align=True)
     row.scale_y = 1.6
     if running:
         row.operator("claude2blender.cancel_generate", text="Cancel", icon="CANCEL")
     else:
-        label = "Refine with Claude" if state.gen_follow_up and state.gen_session_id else "Generate with Claude"
+        label = ("Refine with " if state.gen_follow_up and state.gen_session_id else "Generate with ")+state.backend.title()
         row.operator("claude2blender.generate", text=label, icon="LIGHT_SUN")
 
     if state.gen_session_id:
@@ -235,6 +307,12 @@ def _draw_status_card(layout, context, state, running):
     right.active = False
     right.label(text=f"{state.gen_elapsed:.0f}s")
 
+    if state.gen_model or state.gen_usage:
+        sub = col.row()
+        sub.scale_y = 0.8
+        sub.active = False
+        sub.label(text=" · ".join(t for t in (state.gen_model, state.gen_usage) if t))
+
     if state.gen_outcome == "QUESTION":
         # A question needs an answer, so it stays visible: reply in the prompt and press Refine.
         _wrapped(col, context, state.gen_message, 8)
@@ -256,6 +334,8 @@ def _draw_status_card(layout, context, state, running):
     if state.gen_outcome == "STAGED" and state.proposal_pending:
         col.separator(factor=0.5)
         _draw_review_buttons(col)
+        # A blocked Preview/Apply looks like a flash in the viewport: say why right under the buttons.
+        _draw_blocked(col, context, state, max_lines=5)
 
     if state.gen_message:
         row = col.row()
@@ -341,6 +421,33 @@ def _draw_review_buttons(layout):
     else:
         row.operator("claude2blender.end_preview", text="End Preview", icon="HIDE_ON")
     row.operator("claude2blender.apply_proposal", text="Apply", icon="CHECKMARK")
+
+
+PROBLEM_PREFIXES = ("Blocked", "Rolled back", "Preserve Geometry", "Apply failed", "Preview ended",
+                    "Preview could not")
+
+
+def _draw_blocked(layout, context, state, max_lines=8):
+    """Why the last Preview/Apply was not kept, in full, with a one-click way to allow it."""
+    if state.last_apply_ok or not state.status.startswith(PROBLEM_PREFIXES):
+        return False
+    box = layout.box()
+    warn = box.column(align=True)
+    warn.scale_y = 0.8
+    warn.alert = True
+    lines = claude_cli.wrap(state.status, _text_width(context) - 4)
+    for i, line in enumerate(lines[:max_lines]):
+        warn.label(text=line, icon="ERROR" if i == 0 else "BLANK1")
+    if len(lines) > max_lines:
+        warn.label(text="…", icon="BLANK1")
+    if state.proposal_pending and state.blocked_perms and history.preview_entry() is None:
+        from . import guard
+        names = [guard.LABELS.get(k, k) for k in state.blocked_perms.split(",")]
+        text = "Allow " + ", ".join(names[:2]) + (f" +{len(names) - 2}" if len(names) > 2 else "")
+        row = box.row()
+        row.scale_y = 1.2
+        row.operator("claude2blender.allow_retry", text=text + " and preview again", icon="CHECKMARK")
+    return True
 
 
 def _supports_placeholder():
@@ -436,15 +543,17 @@ class C2B_PT_references(_Base, Panel):
             col.label(text="No reference images yet", icon="IMAGE_DATA")
             if hasattr(bpy.types, "FileHandler"):
                 col.label(text="Add images, or drop them on this sidebar")
-            row = layout.row()
+            row = layout.row(align=True)
             row.scale_y = 1.2
             row.operator("claude2blender.add_reference", text="Add Images", icon="ADD")
+            row.operator("claude2blender.paste_reference", text="Paste Image", icon="PASTEDOWN")
             return
 
         row = layout.row()
         row.template_list("C2B_UL_references", "", state, "references", state, "active_reference", rows=3)
         side = row.column(align=True)
         side.operator("claude2blender.add_reference", text="", icon="ADD")
+        side.operator("claude2blender.paste_reference", text="", icon="PASTEDOWN")
         side.operator("claude2blender.remove_reference", text="", icon="REMOVE")
         side.separator()
         side.operator("claude2blender.clear_references", text="", icon="TRASH")
@@ -457,8 +566,31 @@ class C2B_PT_references(_Base, Panel):
                 box.template_icon(icon_value=thumb, scale=7.0)
             else:
                 box.label(text="File not found", icon="ERROR")
-            box.prop(ref, "note", text="", icon="TEXT")
+            if _supports_placeholder():
+                box.prop(ref, "note", text="", icon="TEXT", placeholder="Note for this image (optional)")
+            else:
+                box.prop(ref, "note", text="", icon="TEXT")
             box.operator("claude2blender.open_reference", text="Open Image", icon="FILE_IMAGE")
+
+        # Enter only confirms a text field in Blender, so sending needs its own button right here.
+        images = sum(1 for r in state.references if os.path.isfile(bpy.path.abspath(r.filepath)))
+        notes = sum(1 for r in state.references if r.note.strip())
+        missing = len(state.references) - images
+        col = layout.column(align=True)
+        info = col.column(align=True)
+        info.scale_y = 0.8
+        info.active = False
+        info.label(text=f"{images} image{'s' if images != 1 else ''}, {notes} note{'s' if notes != 1 else ''} "
+                        "will be sent with your prompt", icon="INFO")
+        if missing:
+            info.label(text=f"{missing} file{'s' if missing != 1 else ''} not found and left out", icon="ERROR")
+        info.label(text="Enter saves a note. Press Send to ask.", icon="BLANK1")
+        row = col.row()
+        row.scale_y = 1.3
+        if claude_cli.busy():
+            row.operator("claude2blender.cancel_generate", text="Cancel", icon="CANCEL")
+        else:
+            row.operator("claude2blender.generate", text="Send to " + state.backend.title(), icon="PLAY")
 
 
 class C2B_PT_apply(_Base, Panel):
@@ -527,13 +659,7 @@ class C2B_PT_apply(_Base, Panel):
             col.scale_y = 0.85
             col.label(text="No change staged yet", icon="TIME")
             col.label(text="Claude's changes wait here for your review.")
-        if not state.last_apply_ok and state.status.startswith(
-                ("Blocked", "Rolled back", "Preserve Geometry", "Apply failed")):
-            warn = layout.column(align=True)
-            warn.scale_y = 0.8
-            warn.alert = True
-            for i, line in enumerate(claude_cli.wrap(state.status, _text_width(context))[:4]):
-                warn.label(text=line, icon="ERROR" if i == 0 else "BLANK1")
+        _draw_blocked(layout, context, state)
         if state.target_notes:
             warn = layout.column(align=True)
             warn.scale_y = 0.8

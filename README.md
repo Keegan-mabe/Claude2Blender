@@ -6,7 +6,7 @@ and press **Generate with Claude**. Claude's change shows up for review, and
 nothing runs until you press **Apply**. Every applied change goes into a
 History with Undo and Redo.
 
-What it can do (v0.5):
+What it can do (v0.8):
 
 * **Material matching.** Select an object, or faces in Edit Mode, add a photo
   of a material, and Claude builds a photorealistic shader for exactly that
@@ -20,6 +20,11 @@ What it can do (v0.5):
 * **Allowed changes.** Toggles decide what Claude may touch (for example
   lighting and background but not the camera). Anything outside them is taken
   back automatically.
+* **Studio tools (new in 0.8).** Measured lighting match from a reference
+  (a background basis render plus a least-squares fit), tuned product material
+  presets, notes and a storyboard, a background render queue with QA and
+  delivery packs, a paired localhost companion page for pasting reference
+  images, and an optional Codex backend next to Claude.
 * **Safe by default.** Claude never runs code on its own. Preview flips between
   **Original** and **Proposed**, Preserve Geometry stops accidental mesh edits,
   and every change can be undone.
@@ -27,26 +32,87 @@ What it can do (v0.5):
 It uses **your own Claude Code sign-in**, so usage counts against your Claude
 plan. No API key is needed.
 
+Made by [Keegan O'Neill](https://keegan-oneill.com). See more of my work at
+**[keegan-oneill.com](https://keegan-oneill.com)**.
+
+---
+
+## Quick start
+
+These are the short steps. If you're handing this to an AI assistant to help
+you set it up, point it at this section and *Troubleshooting* below.
+
+1. Install **Blender 5.0 or newer** from https://www.blender.org/download/.
+2. Install **Claude Code** and sign in, in Terminal (macOS/Linux) or PowerShell (Windows):
+   * macOS / Linux: `curl -fsSL https://claude.ai/install.sh | bash`
+   * Windows: `irm https://claude.ai/install.ps1 | iex`
+   * Then open a new terminal, run `claude`, type `/login` and sign in.
+3. Download [`dist/claude2blender-0.8.2.zip`](dist/claude2blender-0.8.2.zip). Don't unzip it.
+4. In Blender: **Edit → Preferences → Add-ons → ⌄ (top right) → Install from Disk…**,
+   pick the zip and tick **Claude2Blender**.
+5. **Preferences → System → Network → Allow Online Access**: turn it on.
+6. **Preferences → Add-ons → Claude2Blender** (click the arrow to expand it) →
+   **Check Claude Code**. It should say it found Claude Code and you're signed in.
+7. In the 3D viewport press **N**, open the **Claude** tab, select an object,
+   type `brushed copper` and press **Generate with Claude**. Review, then **Apply**.
+
+### Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| The zip won't install / "requires Blender 5.0" | Update Blender to 5.0 or newer. |
+| "Enable Blender Online Access before contacting a backend" | Step 5 above. |
+| "Backend CLI not found" | Run `which claude` (macOS/Linux) or `where claude` (Windows) and paste the path into **Claude Code CLI** in the add-on preferences. |
+| "Not signed in" | Run `claude` in a terminal and type `/login`. |
+| Usage or rate limit message | You've hit your Claude plan's limit; wait and retry. |
+| Nothing changes after Generate | That's by design: press **Preview** to look, **Apply** to keep. |
+| Panel looks old after updating | Quit and reopen Blender (it says so in the add-on preferences). |
+
+## Privacy and safety
+
+* **What leaves your computer:** only what Claude Code sends to Anthropic when
+  you press Generate: your prompt, a text description of the selected objects
+  and scene (names, sizes, transforms, materials), recent change summaries and
+  your reference images. It goes through your own Claude Code sign-in, under
+  your own Anthropic account and its terms. Nothing is sent anywhere else. There
+  is no telemetry, analytics or update check.
+* **No keys or passwords are stored.** The add-on never reads your Claude login.
+  By default it hides `ANTHROPIC_API_KEY` from Claude Code so your subscription
+  is used instead of a billed key.
+* **Claude can't run anything on its own.** Its code is staged for you to review,
+  and runs only when you press **Apply**. During Generate, Claude can only read
+  your reference image folders. It has no shell, no web access and no MCP servers
+  except the add-on's own small read-only helper.
+* **Files it writes:** temporary files in Blender's extension folder, and, for a
+  saved `.blend`, a `<name>.c2b` folder beside it that holds the conversation,
+  notes, storyboard and pasted reference images. **Delete or leave out that
+  folder if you share your project folder** and don't want to share those.
+* **The companion page** (optional) runs only on `127.0.0.1` (your own computer)
+  and needs a pairing key from Blender.
+
 ---
 
 ## Requirements
 
-* **Blender 4.2 or newer** (recommended). Blender 3.6 to 4.1 work through the
-  legacy add-on installer. Tested on Blender 4.2 LTS, 4.5 and 5.3.
+* **Blender 5.0 or newer.** Version 0.8 needs Blender 5 (it won't install on
+  4.x; use v0.5.0 from the git history for older Blender). Tests run on 5.3.
 * **Claude Code**, Anthropic's official command-line tool, signed in with a
   Claude **Pro, Max, Team or Enterprise** plan (or an Anthropic API key, if you
   prefer pay-as-you-go).
-* macOS or Linux. Windows should work but hasn't been tested yet.
+* macOS, Windows or Linux. Clipboard paste of reference images was first run on
+  Windows; the macOS path is covered by a stand-in test but not yet run on a Mac.
 
 ## Install
 
-1. **Download** `claude2blender-0.5.0.zip` from the [`dist/`](dist/claude2blender-0.5.0.zip)
+1. **Download** `claude2blender-0.8.2.zip` from the [`dist/`](dist/claude2blender-0.8.2.zip)
    folder of this repository (open the file, then press the download button). Don't unzip it.
 2. In Blender, open **Edit → Preferences → Add-ons**.
-3. Blender 4.2 or newer: click the **⌄** menu at the top right and choose
-   **Install from Disk…**. Blender 3.6 to 4.1: click **Install…**.
+3. Click the **⌄** menu at the top right and choose **Install from Disk…**.
 4. Pick the zip you downloaded, and make sure **Claude2Blender** is ticked.
-5. In the 3D viewport press **N** and open the **Claude** tab.
+5. Go to **Preferences → System → Network** and turn on **Allow Online Access**.
+   Generate refuses to start without it, because it runs Claude Code, which
+   talks to Anthropic.
+6. In the 3D viewport press **N** and open the **Claude** tab.
 
 To update, install a newer zip the same way and restart Blender. To remove it,
 uninstall **Claude2Blender** in Preferences. Neither step changes any `.blend` file.
@@ -88,8 +154,7 @@ install the command-line version as above.
 3. **Prompt.** Type in the field, or press the pencil for a wider editor.
 4. **Selection.** Select objects in Object Mode, or press **Tab** and select faces
    to target a region of a mesh. The panel shows what will be sent.
-5. **References.** Press **Add Images** (or drop images onto the sidebar in
-   Blender 4.1+). Set each image's role (Material, Environment, Composition,
+5. **References.** Press **Add Images** (or drop images onto the sidebar). Set each image's role (Material, Environment, Composition,
    Product) and add an optional note. Thumbnails are kept outside your `.blend`.
 6. **Preserve Geometry** is on by default. See below.
 7. **Generate with Claude.** Claude gets your prompt, the mode, the selected
@@ -355,11 +420,15 @@ Blender starts your `claude` CLI on a background thread:
 
 ```
 claude -p "<prompt + request JSON>" --output-format stream-json --verbose
-       --json-schema '{summary, code, message}'  --append-system-prompt "<Blender rules>"
-       --strict-mcp-config --disallowedTools "mcp__*"
+       --json-schema '{summary, code, message, material, scene}'
+       --append-system-prompt "<Blender rules>" --strict-mcp-config
        --tools Read --allowedTools Read --add-dir <reference image folders>
-       [--resume <session id>]   # follow-ups
+       [--mcp-config <the add-on's read-only helper>] [--model <chosen model>]
 ```
+
+Follow-ups don't use `--resume`: the conversation so far is kept in the
+project's `.c2b` sidecar and sent with each request. Every reply is checked
+against the schema before anything is staged.
 
 * **No auto-run.** Claude has only the Read tool, limited to your reference
   image folders. MCP servers are switched off for these runs, so Claude can't
@@ -368,12 +437,11 @@ claude -p "<prompt + request JSON>" --output-format stream-json --verbose
   Geometry, History and Undo/Redo apply exactly as before.
 * **Images.** Claude opens PNG/JPG/WebP/GIF files itself with the Read tool.
   EXR, HDR, TIFF, TGA and BMP are converted to PNG copies in Blender's config
-  folder first (`claude2blender/claude_workspace/reference_cache`). Your
+  folder first (in the add-on's workspace folder). Your
   originals and your .blend are never changed.
-* **Workspace.** Runs use their own working folder
-  (`claude2blender/claude_workspace` in Blender's config folder), so no project
-  files or `CLAUDE.md` get mixed in. Claude Code keeps the conversations there
-  so follow-ups can resume them.
+* **Workspace.** Runs use their own working folder (`workspace` in the
+  add-on's Blender extension folder), so no project files or `CLAUDE.md` get
+  mixed in.
 * **Finding the CLI.** Blender started from the Dock gets a minimal PATH, so the
   add-on asks your login shell for its PATH and also checks the usual install
   folders. You can set the path yourself in the add-on preferences. The model,
@@ -449,7 +517,7 @@ Composition the request includes `permissions` and `scene.layout`.
 Claude4Blender/
 ├── claude2blender/           the add-on (install this)
 │   ├── __init__.py           bl_info, registration
-│   ├── blender_manifest.toml extension manifest for Blender 4.2+
+│   ├── blender_manifest.toml extension manifest (Blender 5.0+)
 │   ├── properties.py         modes, reference roles, panel state
 │   ├── claude_cli.py         Generate with Claude: background `claude -p`, status, follow-ups, prefs
 │   ├── bridge.py             request building, selection/face capture, API for Claude, MCP status
@@ -459,8 +527,18 @@ Claude4Blender/
 │   ├── guard.py              Allowed Changes: checks what an environment/composition change touched
 │   ├── operators.py          send, references, review/apply, history ops, Preserve Geometry guard
 │   ├── references.py         thumbnail previews
-│   └── ui.py                 sidebar panels
-├── dist/claude2blender-0.5.0.zip   ready-to-install zip
+│   ├── ui.py                 sidebar panels
+│   ├── backends.py           Claude Code / Codex CLI adapters
+│   ├── result_schema.py      strict reply format checked before anything is staged
+│   ├── clipboard.py          paste reference images (PowerShell / osascript+sips / wl-paste)
+│   ├── studio.py, companion.py, companion.html, mcp_shim.py   notes, storyboard, localhost companion
+│   ├── refmatch.py           measured lighting match
+│   ├── presets.py, knowledge.py, quality.py                    material presets and recipes
+│   ├── render_queue.py, render_worker.py, render_analysis.py, delivery.py, encode_sequence.py
+│   ├── project_state.py      sidecar project state beside the .blend
+│   └── models.json, models.py, version.py
+├── dist/claude2blender-0.8.2.zip   ready-to-install zip
+├── LICENSE                   GNU GPL v3
 ├── tests/                    headless tests (no user files opened)
 └── build_zip.sh
 ```
@@ -475,6 +553,7 @@ python tests/test_history.py
 python tests/test_generate.py            # stand-in CLI; C2B_REAL_CLAUDE=1 adds a real run
 python tests/test_materials.py           # faces/objects, preview, saving, images; C2B_REAL_CLAUDE=1 adds
                                          # a real run on a rendered copper photo
+python tests/test_clipboard_mac.py       # macOS clipboard paste with osascript/sips faked (no Blender)
 python tests/test_scene.py               # v0.5 sample scenes: lighting, camera angle, exploded view,
                                          # refinements, undo/redo, Allowed Changes, Original/Proposed
 C2B_REAL_CLAUDE=1 python tests/test_scene_real.py   # real Claude on rendered environment and
@@ -506,7 +585,9 @@ blender --background --factory-startup --python tests/test_headless.py
 * The prompt field is single-line (the pencil opens a wider editor).
 * Preserve Geometry guards meshes. It does not inspect modifier settings, curves
   or other non-mesh data.
-* Panel state and History reset when Blender restarts or another file is opened.
+* The undo/redo History resets when Blender restarts or another file is opened.
+  The conversation, notes and storyboard are kept in the `.c2b` sidecar of a
+  saved file.
 * History doesn't record modifier settings, curve edits, compositor nodes or
   deleted objects. A change that deletes objects can only be reverted with
   Ctrl+Z (and Allowed Changes blocks deletion in Environment and Composition).
@@ -521,6 +602,23 @@ blender --background --factory-startup --python tests/test_headless.py
   add-on falls back to Blender's own undo after Apply (see the next point).
 * The automatic rollback uses Blender's own undo after Apply finishes; it can't run
   in headless tests, so confirm it in the live UI (Ctrl+Z is always the fallback).
+
+## Credits
+
+Created by **Keegan O'Neill**. Portfolio: **[keegan-oneill.com](https://keegan-oneill.com)**.
+
+Created with help from the community [Blender MCP](https://github.com/ahujasid/blender-mcp)
+project, which is not required to use the add-on.
+
+## License
+
+**Free to use and change.** Claude2Blender is open source under the
+[GNU GPL v3](LICENSE) (or later). In plain words: you can use it, share it and
+modify it, including for commercial work. If you share a modified version, you
+have to share your changes under the same licence too.
+
+Not required, but appreciated: if it helps your work, tag me on LinkedIn or
+link to [keegan-oneill.com](https://keegan-oneill.com).
 
 ## Roadmap
 

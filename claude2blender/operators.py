@@ -6,8 +6,8 @@ from bpy.props import CollectionProperty, EnumProperty, IntProperty, StringPrope
 from bpy.types import Operator
 from bpy_extras.io_utils import ImportHelper
 
-from . import bridge, claude_cli, guard, history, materials, scene_tools
-from .properties import REFERENCE_ROLES, get_state, permissions_for
+from . import bridge, claude_cli, guard, history, materials, presets, refmatch, scene_tools
+from .properties import REFERENCE_ROLES, ensure_mode, get_state, permissions_for
 from .references import IMAGE_EXTENSIONS, is_image
 
 IMAGE_GLOB = ";".join("*" + ext for ext in IMAGE_EXTENSIONS)
@@ -61,6 +61,127 @@ class C2B_OT_send(Operator):
         return {"FINISHED"}
 
 
+class C2B_OT_stage_preset(Operator):
+    """Stage the chosen studio material for the selected objects or faces. Preview and Apply it like any change"""
+    bl_idname = "claude2blender.stage_preset"
+    bl_label = "Use Preset"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return history.preview_entry() is None
+
+    def execute(self, context):
+        state = get_state(context)
+        key = state.preset
+        request, _text = bridge.send_request(context, copy_to_clipboard=False)
+        sel = request["selection"]
+        if not sel["objects"] and not sel["faces"]:
+            self.report({"WARNING"}, "Select objects, or faces in Edit Mode, first")
+            return {"CANCELLED"}
+        label = presets.PRESETS[key][0]
+        bridge._api.stage_proposal(presets.preset_code(key), f"Studio preset: {label}")
+        state.status = f"Staged preset {label}. Preview or Apply it below."
+        return {"FINISHED"}
+
+
+class C2B_OT_stage_style(Operator):
+    """Stage the chosen studio lighting look (lights, world, backdrop). Preview and Apply it like any change"""
+    bl_idname = "claude2blender.stage_style"
+    bl_label = "Use Style"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return history.preview_entry() is None
+
+    def execute(self, context):
+        state = get_state(context)
+        ensure_mode(state, "ENVIRONMENT")
+        bridge.send_request(context, copy_to_clipboard=False)
+        label = scene_tools.STUDIO_STYLES[state.studio_style]["label"]
+        bridge._api.stage_proposal(scene_tools.style_code(state.studio_style), f"Studio style: {label}")
+        state.status = f"Staged style {label}. Preview or Apply it below."
+        return {"FINISHED"}
+
+
+_match_job = None
+
+
+def match_running():
+    return _match_job is not None and not _match_job.done
+
+
+class C2B_OT_measure_lighting(Operator):
+    """Measure the reference photo's lighting: render your product under 25 test lights in the background, fit them to the photo, and stage the matching lights for review"""
+    bl_idname = "claude2blender.measure_lighting"
+    bl_label = "Measure Lighting"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return not match_running() and history.preview_entry() is None
+
+    def execute(self, context):
+        global _match_job
+        state = get_state(context)
+        refs = [r for r in state.references if os.path.isfile(bpy.path.abspath(r.filepath))]
+        ref = next((r for r in refs if r.role == "ENVIRONMENT"), refs[0] if refs else None)
+        if ref is None:
+            self.report({"WARNING"}, "Add a reference photo first (role: Environment)")
+            return {"CANCELLED"}
+        names = [o.name for o in context.selected_objects if o.type in {"MESH", "CURVE", "FONT", "SURFACE"}]
+        if not names:
+            names = [o.name for o in context.scene.objects
+                     if o.type == "MESH" and o.visible_get() and not scene_tools.is_generated(o)]
+        if not names:
+            self.report({"WARNING"}, "Nothing to light: select the product")
+            return {"CANCELLED"}
+        ensure_mode(state, "ENVIRONMENT")
+        try:
+            _match_job = refmatch.start_match(context, bpy.path.abspath(ref.filepath), names)
+        except RuntimeError as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        state.status = _match_job.status
+        bpy.app.timers.register(_poll_match, first_interval=1.0)
+        return {"FINISHED"}
+
+
+def _poll_match():
+    global _match_job
+    job = _match_job
+    if job is None:
+        return None
+    state = get_state(bpy.context)
+    if not job.done:
+        if state.status != job.status:
+            state.status = job.status
+            bridge._redraw()
+        return 1.0
+    if job.error:
+        state.status = f"Lighting match failed: {job.error}"
+    else:
+        bridge.send_request(bpy.context, copy_to_clipboard=False)
+        summary = "Measured lighting match: " + refmatch.describe(job.result)
+        bridge._api.stage_proposal(refmatch.match_code(job.result), summary)
+        state.status = "Lighting measured and staged. Preview or Apply it below."
+    bridge._redraw()
+    return None
+
+
+class C2B_OT_cancel_measure(Operator):
+    """Stop the lighting measurement"""
+    bl_idname = "claude2blender.cancel_measure"
+    bl_label = "Cancel"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context):
+        if _match_job is not None:
+            _match_job.cancel()
+        return {"FINISHED"}
+
+
 class C2B_OT_generate(Operator):
     """Ask Claude (through your Claude Code sign-in) for a change. It arrives in Review & Apply; nothing runs until you press Apply"""
     bl_idname = "claude2blender.generate"
@@ -102,12 +223,31 @@ class C2B_OT_new_conversation(Operator):
 
     def execute(self, context):
         state = get_state(context)
+        claude_cli.cancel()
+        from . import project_state
+        project_state.current().data["conversation"] = []
+        project_state.current().save()
         state.gen_session_id = ""
         state.gen_turns = 0
         state.gen_message = ""
         state.gen_status = "IDLE"
         state.gen_detail = ""
         return {"FINISHED"}
+
+
+class C2B_OT_switch_backend(Operator):
+    """Carry the pending message and conversation to the other backend"""
+    bl_idname = "claude2blender.switch_backend"
+    bl_label = "Switch backend and retry"
+
+    @classmethod
+    def poll(cls, context):
+        return not claude_cli.busy() and get_state(context).gen_error_kind == "quota"
+
+    def execute(self, context):
+        state = get_state(context)
+        state.backend = "claude" if state.backend == "codex" else "codex"
+        return bpy.ops.claude2blender.generate()
 
 
 class C2B_OT_check_cli(Operator):
@@ -181,6 +321,32 @@ class C2B_OT_add_reference(Operator, ImportHelper):
             self.report({"INFO"}, f"Added {added} reference image(s)")
         elif skipped:
             self.report({"WARNING"}, "No new image files to add")
+        return {"FINISHED"}
+
+
+class C2B_OT_paste_reference(Operator):
+    """Add the image on the clipboard (a screenshot, or an image copied in a browser or image editor) as a reference"""
+    bl_idname = "claude2blender.paste_reference"
+    bl_label = "Paste Image"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context):
+        from . import clipboard, project_state
+        state = get_state(context)
+        try:
+            folder = clipboard.folder_for(project_state.current().folder)
+        except OSError as exc:
+            self.report({"ERROR"}, f"Could not create the references folder: {exc}")
+            return {"CANCELLED"}
+        paths, message = clipboard.read_clipboard(folder)
+        if not paths:
+            state.status = message
+            self.report({"WARNING"}, message)
+            return {"CANCELLED"}
+        role = MODE_TO_ROLE[state.mode]
+        added = sum(_add_reference(state, p, role) for p in paths if is_image(p))
+        state.status = f"Pasted {added} reference image{'s' if added != 1 else ''}."
+        self.report({"INFO"}, state.status)
         return {"FINISHED"}
 
 
@@ -273,6 +439,7 @@ def _schedule_rollback(reason):
     """Undo the Apply step once the operator has finished and pushed it."""
 
     def rollback():
+        history.trace(f"rollback via ed.undo: {reason}")
         state = get_state()
         wm = bpy.context.window_manager
         done = False
@@ -286,7 +453,11 @@ def _schedule_rollback(reason):
                 continue
         state = get_state()
         state.last_apply_ok = False
-        state.status = f"Rolled back: {reason}" if done else f"{reason}. Press Ctrl+Z to undo."
+        if state.status.startswith("Blocked by Allowed Changes"):
+            # Keep the sentence that says what was blocked; only add what happened to the scene.
+            state.status += ". Nothing was changed." if done else ". Press Ctrl+Z to undo it."
+        else:
+            state.status = f"Rolled back: {reason}" if done else f"{reason}. Press Ctrl+Z to undo."
         bridge._redraw()
         return None
 
@@ -355,6 +526,7 @@ class C2B_OT_discard_proposal(Operator):
         state.proposal_pending = False
         state.proposal_code = ""
         state.proposal_summary = ""
+        state.blocked_perms = ""
         state.status = "Change discarded."
         if history.preview_entry() is not None:
             _end_preview(self, context, keep=False)
@@ -370,6 +542,7 @@ def run_change(op, context, code, summary, request, preview=False):
     on Discard / End Preview, moved into History by Apply.
     """
     state = get_state(context)
+    state.blocked_perms = ""
 
     # Make sure the state before Apply is its own undo step, so Ctrl+Z on the
     # Apply never also undoes earlier changes made outside the panel.
@@ -387,7 +560,7 @@ def run_change(op, context, code, summary, request, preview=False):
     perms = None
     snap = None
     if guard.applies(request):
-        perms = permissions_for(state, request["mode"]) or {}
+        perms = permissions_for(state, request.get("modes") or request["mode"]) or {}
         snap = guard.Snapshot(request, perms)  # after Pending, so its hidden backups count as existing
     scene_tools.bind(request, perms or {})
     notes = materials.TargetNotes()
@@ -397,6 +570,7 @@ def run_change(op, context, code, summary, request, preview=False):
         "expand_indices": bridge.expand_indices,
         "assign_material": lambda mat: materials.assign_material(mat, request, notes),
         "c2b": scene_tools.helpers,
+        "preset_material": presets.preset_material,
     }
     try:
         exec(compile(code, "<claude2blender proposal>", "exec"), namespace)
@@ -405,6 +579,7 @@ def run_change(op, context, code, summary, request, preview=False):
         pending.discard()
         state.last_apply_ok = False
         state.status = f"Apply failed: {type(exc).__name__}: {exc}"
+        history.trace(("preview" if preview else "apply") + " not kept: " + state.status)
         op.report({"ERROR"}, state.status)
         _schedule_rollback(f"the change raised {type(exc).__name__}")
         return False
@@ -416,6 +591,7 @@ def run_change(op, context, code, summary, request, preview=False):
             detail = "; ".join(problems[:3]) + (" ..." if len(problems) > 3 else "")
             state.last_apply_ok = False
             state.status = f"Preserve Geometry blocked this change ({detail})"
+            history.trace(("preview" if preview else "apply") + " not kept: " + state.status)
             op.report({"WARNING"}, state.status)
             _schedule_rollback(f"Preserve Geometry ({detail})")
             return False
@@ -426,6 +602,8 @@ def run_change(op, context, code, summary, request, preview=False):
             detail = "; ".join(problems[:3]) + (" ..." if len(problems) > 3 else "")
             state.last_apply_ok = False
             state.status = f"Blocked by Allowed Changes. {detail}"
+            state.blocked_perms = ",".join(snap.blocked_categories)
+            history.trace(("preview" if preview else "apply") + " not kept: " + state.status)
             op.report({"WARNING"}, state.status)
             entry = history.build_entry(pending, code, summary, request)
             if not untracked and entry["patch_ok"]:
@@ -449,7 +627,7 @@ def run_change(op, context, code, summary, request, preview=False):
             pass
 
     if preview:
-        _set_material_view(context, True, request.get("mode") if request else None)
+        _set_material_view(context, True, (request.get("modes") or request.get("mode")) if request else None)
         state.status = f"Previewing: {summary}"
         op.report({"INFO"}, f"Previewing: {summary}. Apply keeps it, Discard reverts it")
         return True
@@ -513,6 +691,7 @@ def _set_material_view(context, on, mode=None):
     """
     wm = context.window_manager
     scene = context.scene
+    modes = [mode] if isinstance(mode, str) else list(mode or [])
     for window in wm.windows:
         for area in window.screen.areas:
             if area.type != "VIEW_3D":
@@ -526,13 +705,13 @@ def _set_material_view(context, on, mode=None):
                     saved = {"type": shading.type}
                     if shading.type == "SOLID":
                         shading.type = "MATERIAL"
-                    if mode == "environment" and shading.type == "MATERIAL":
+                    if "environment" in modes and shading.type == "MATERIAL":
                         saved["use_scene_lights"] = shading.use_scene_lights
                         saved["use_scene_world"] = shading.use_scene_world
                         shading.use_scene_lights = True
                         shading.use_scene_world = True
                     r3d = getattr(space, "region_3d", None)
-                    if mode == "composition" and scene.camera is not None and r3d is not None:
+                    if "composition" in modes and scene.camera is not None and r3d is not None:
                         saved["view_perspective"] = r3d.view_perspective
                         r3d.view_perspective = "CAMERA"
                     _shading_restore[key] = saved
@@ -575,6 +754,32 @@ class C2B_OT_preview_proposal(Operator):
         state = get_state(context)
         run_change(self, context, state.proposal_code, state.proposal_summary,
                    bridge.get_request_for_apply(context), preview=True)
+        return {"FINISHED"}
+
+
+class C2B_OT_allow_retry(Operator):
+    """Turn on the Allowed Changes toggles this change needs, then preview it again"""
+    bl_idname = "claude2blender.allow_retry"
+    bl_label = "Allow and Preview Again"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        state = get_state(context)
+        return bool(state.proposal_pending and state.blocked_perms and history.preview_entry() is None)
+
+    def execute(self, context):
+        state = get_state(context)
+        request = bridge.get_request_for_apply(context)
+        modes = [m.upper() for m in (request.get("modes") or [request.get("mode", "")])]
+        groups = [g for m, g in (("ENVIRONMENT", state.perm_env), ("COMPOSITION", state.perm_comp)) if m in modes]
+        keys = [k for k in state.blocked_perms.split(",") if k in guard.CATEGORIES]
+        if not groups or not keys:
+            return {"CANCELLED"}
+        for group in groups:
+            for key in keys:
+                setattr(group, key, True)
+        run_change(self, context, state.proposal_code, state.proposal_summary, request, preview=True)
         return {"FINISHED"}
 
 
@@ -785,12 +990,18 @@ _classes = (
     C2B_OT_edit_prompt,
     C2B_OT_clear_prompt,
     C2B_OT_send,
+    C2B_OT_stage_preset,
+    C2B_OT_stage_style,
+    C2B_OT_measure_lighting,
+    C2B_OT_cancel_measure,
     C2B_OT_generate,
     C2B_OT_cancel_generate,
     C2B_OT_new_conversation,
+    C2B_OT_switch_backend,
     C2B_OT_check_cli,
     C2B_OT_copy_request_json,
     C2B_OT_add_reference,
+    C2B_OT_paste_reference,
     C2B_OT_remove_reference,
     C2B_OT_clear_references,
     C2B_OT_open_reference,
@@ -799,6 +1010,7 @@ _classes = (
     C2B_OT_discard_proposal,
     C2B_OT_apply_proposal,
     C2B_OT_preview_proposal,
+    C2B_OT_allow_retry,
     C2B_OT_end_preview,
     C2B_OT_compare_preview,
     C2B_OT_history_undo,
