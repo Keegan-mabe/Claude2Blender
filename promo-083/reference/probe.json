@@ -1,0 +1,15 @@
+{
+  "file": "/Users/keeganoneill/Documents/LinkedIn/Claude2Blender-LinkedIn.mp4",
+  "size_bytes": 18256211,
+  "width": 1080,
+  "height": 1350,
+  "fps": 30.0,
+  "frame_count": 632,
+  "duration_s": 21.066666666666666,
+  "colorspace": "sRGB",
+  "stream_index": 0,
+  "audio_channels": "stereo/source",
+  "audio_samplerate": 48000,
+  "audio_duration_frames": 506,
+  "frames_written": 22
+}

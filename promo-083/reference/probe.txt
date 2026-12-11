@@ -1,0 +1,35 @@
+# Probe: /Users/keeganoneill/Documents/LinkedIn/Claude2Blender-LinkedIn.mp4
+## Blender 5.0.1 VSE (bundled FFmpeg)
+{
+  "file": "/Users/keeganoneill/Documents/LinkedIn/Claude2Blender-LinkedIn.mp4",
+  "size_bytes": 18256211,
+  "width": 1080,
+  "height": 1350,
+  "fps": 30.0,
+  "frame_count": 632,
+  "duration_s": 21.066666666666666,
+  "colorspace": "sRGB",
+  "stream_index": 0,
+  "audio_channels": "stereo/source",
+  "audio_samplerate": 48000,
+  "audio_duration_frames": 506,
+  "frames_written": 22
+}
+## macOS Spotlight (mdls)
+kMDItemAudioBitRate        = 255
+kMDItemAudioChannelCount   = 2
+kMDItemCodecs              = (
+    "H.264",
+    "MPEG-4 AAC"
+)
+kMDItemContentCreationDate = 2026-12-10 02:09:01 +0000
+kMDItemDurationSeconds     = 21.067
+kMDItemPixelHeight         = 1350
+kMDItemPixelWidth          = 1080
+kMDItemTotalBitRate        = 6924
+kMDItemVideoBitRate        = 6668
+
+## shasum
+3f5c058dcfcda3c6fada188c49bb818a31f70dde3adbd85f75d44bc0d555df6b  /Users/keeganoneill/Documents/LinkedIn/Claude2Blender-LinkedIn.mp4
+
+Note: ffprobe/ffmpeg not installed; nothing was installed. Audio length read by the VSE (506 frames) is unreliable; Spotlight duration 21.067 s = 632 frames @ 30 fps.
