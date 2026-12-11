@@ -38,7 +38,7 @@ What it can do (v0.8.3):
 It uses **your own Claude Code sign-in**, so usage counts against your Claude
 plan. No API key is needed.
 
-Made by **[Keegan O'Neill](https://www.keegan-oneill.com)** and **[Ben](https://www.bentrost.site)**.
+Made by **[Keegan O'Neill](https://www.keegan-oneill.com)** and **[Ben Trost](https://www.bentrost.site)**.
 See more of our work at **[keegan-oneill.com](https://www.keegan-oneill.com)** and
 **[bentrost.site](https://www.bentrost.site)**.
 
@@ -695,10 +695,10 @@ blender --background --factory-startup --python tests/test_headless.py
 
 ## Credits
 
-Created by **Keegan O'Neill**, with **Ben**.
+Created by **Keegan O'Neill**, with **Ben Trost**.
 
 * Keegan O'Neill: **[www.keegan-oneill.com](https://www.keegan-oneill.com)**
-* Ben: **[www.bentrost.site](https://www.bentrost.site)**
+* Ben Trost: **[www.bentrost.site](https://www.bentrost.site)**
 
 Created with help from the community [Blender MCP](https://github.com/ahujasid/blender-mcp)
 project, which is not required to use the add-on. The skills in `skills/` build on
