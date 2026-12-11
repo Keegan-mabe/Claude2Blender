@@ -112,3 +112,8 @@ Gathered 2026-12-11 for the 0.8.3 promo. Read-only: nothing in the original fold
 ## Related, not part of this video
 - `~/seniorcad/PromotionalVideo.mp4`, `~/seniorcad/TALUS_Kickstarter_Pitch/04_Assets/footage/Talus_Promo_Complete_0001-1464.mp4`, `~/seniorcad/TalusTechVid_with_sound_v7.mp4`: Talus promos
 - `~/Documents/LinkedIn/Hush-LinkedIn.mp4`, `~/HUSH/Hush-LinkedIn*.mp4`: Hush project
+
+## Added in second commit
+- `scripts/`: text copies of every .py and .sh from `~/BlenderAI/claude2blender-promo/scripts/` (no .blend, no renders, no __pycache__). render_all.sh and envs2.sh contain absolute local paths.
+- `ui/`: 4 sidebar screenshots (01_ready, 03_staged, 04_preview, 07_applied; 1800x2250, add-on v0.8.2 in Blender 4.5.3).
+- `promo-083-folder-listing.md`: everything in ~/BlenderAI/promo-083/ with sizes and dates.
