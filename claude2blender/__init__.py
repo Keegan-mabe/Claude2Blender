@@ -8,7 +8,7 @@
 bl_info = {
     "name": "Claude2Blender",
     "author": "Keegan O'Neill (keegan-oneill.com)",
-    "version": (0, 8, 2),
+    "version": (0, 8, 3),
     "blender": (5, 0, 0),
     "location": "View3D > Sidebar (N) > Claude",
     "description": "Prompt Claude from Blender's sidebar: materials, lighting and composition from references, with review and undo/redo history",
