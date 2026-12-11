@@ -1,0 +1,21 @@
+schema_version = "1.0.0"
+
+id = "render_finish"
+version = "0.1.1"
+name = "Render Finish"
+tagline = "Many finished looks from one Cycles render, without nodes"
+maintainer = "Keegan O'Neill"
+website = "https://keegan-oneill.com"
+type = "add-on"
+
+blender_version_min = "5.0.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+tags = ["Compositing", "Render"]
+
+[permissions]
+files = "Reads and writes capture EXRs, LUTs, presets and exported looks"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "*.pyc", ".*"]
