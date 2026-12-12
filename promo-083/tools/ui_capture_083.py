@@ -31,6 +31,7 @@ LOG = {"steps": [], "blender": bpy.app.version_string}
 sc = bpy.context.scene
 st = sc.render_finish
 WAIT = 0.18  # seconds for a redraw after each change
+STEP = 0.12  # seconds between the grabs that must agree
 
 
 def win():
@@ -78,17 +79,18 @@ def scroll_top():
             bpy.ops.view2d.scroll_up(deltay=60)
 
 
-def shot(seq, i, extra=None):
-    d = os.path.join(OUT, seq)
-    os.makedirs(d, exist_ok=True)
-    full = os.path.join(d, f"_full_{i:03d}.png")
+import numpy as np  # noqa: E402
+
+
+def grab():
+    """Screenshot the area once and return the sidebar crop (float RGBA, bottom-up) and its geometry."""
+    full = os.path.join(OUT, "_grab.png")
     a = area()
     with bpy.context.temp_override(window=win(), screen=win().screen, area=a):
         bpy.ops.screen.screenshot_area(filepath=full)
     u = region("UI")
     img = bpy.data.images.load(full)
     w, h = img.size
-    import numpy as np
     px = np.empty(w * h * 4, np.float32)
     img.pixels.foreach_get(px)
     px = px.reshape(h, w, 4)
@@ -96,15 +98,38 @@ def shot(seq, i, extra=None):
     x0, y0 = int((u.x - a.x) * sx), int((u.y - a.y) * sy)
     crop = px[y0:y0 + int(u.height * sy), x0:x0 + int(u.width * sx)].copy()
     bpy.data.images.remove(img)
+    os.remove(full)
+    geo = dict(ui=[u.x - a.x, u.y - a.y, u.width, u.height], area=[a.width, a.height], scale=[sx, sy])
+    return crop, geo
+
+
+PREV = {}
+
+
+def shot(seq, i, extra=None):
+    """Generator: redraw and grab until two grabs in a row are identical, then save that one.
+    The first grab after a change can still show the previous state (or a panel mid-slide),
+    which gave a one-frame lag, repeated frames and a layout jump in the first capture."""
+    last = None
+    for tries in range(1, 9):
+        redraw()
+        yield STEP
+        redraw()
+        crop, geo = grab()
+        if last is not None and crop.shape == last.shape and np.array_equal(crop, last):
+            break
+        last = crop
+    d = os.path.join(OUT, seq)
+    os.makedirs(d, exist_ok=True)
     out = bpy.data.images.new("crop", crop.shape[1], crop.shape[0], alpha=False)
     out.pixels.foreach_set(crop.ravel())
     out.filepath_raw = os.path.join(d, f"{i:03d}.png")
     out.file_format = "PNG"
     out.save()
     bpy.data.images.remove(out)
-    os.remove(full)
-    LOG["steps"].append(dict(seq=seq, i=i, ui=[u.x - a.x, u.y - a.y, u.width, u.height],
-                             area=[a.width, a.height], scale=[sx, sy], **(extra or {})))
+    same = seq in PREV and PREV[seq].shape == crop.shape and np.array_equal(PREV[seq], crop)
+    PREV[seq] = crop
+    LOG["steps"].append(dict(seq=seq, i=i, tries=tries, same_as_prev=bool(same), **geo, **(extra or {})))
 
 
 def redraw():
@@ -150,7 +175,7 @@ def seq():
     scroll_top()
     redraw()
     yield 1.0
-    shot("overview", 0)
+    yield from shot("overview", 0)
 
     # 2. Every edit, one screenshot per video frame.
     panels = {}
@@ -165,44 +190,72 @@ def seq():
         T.apply(sc, m["base"], graph)
         graph.rebuild(sc)
         redraw()
-        yield 0.8
+        yield 1.5  # let the panels finish sliding open before the first frame
         for i in range(m["frames"]):
             T.apply(sc, T.state_at(m, i), graph)
             yield settle()
-            shot(m["id"], i, {"value": repr(T.state_at(m, i)[m["path"]])})
+            yield from shot(m["id"], i, {"value": repr(T.state_at(m, i)[m["path"]])})
 
-    # 3. Looks: pick each saved Look in turn.
-    open_only({"LOOKS"})
-    scroll_top()
-    for k in range(len(st.looks)):
-        st.active_look = k
+    # 3. Looks: pick each saved Look in turn (list only, then with LightMix open so the
+    #    sliders visibly change with the Look).
+    for name, keys in (("looks", {"LOOKS"}), ("looks_lm", {"LOOKS", "LIGHTMIX"})):
+        open_only(keys)
+        scroll_top()
         redraw()
-        yield 0.6
-        shot("looks", k, {"look": st.looks[k].name})
+        yield 1.5
+        for k in range(len(st.looks)):
+            st.active_look = k
+            yield settle()
+            yield from shot(name, k, {"look": st.looks[k].name})
 
-    # 4. Snapshot of the raw capture, back to Dusk, Compare on, drag Wipe.
+    # 4. Presets: on the finished edit (Nightfall), pick each built-in preset and Apply it.
+    #    Colour Grade stays open under Presets & Export so the new values show.
+    for name, keys in (("presets", {"OUTPUT"}), ("presets_grade", {"GRADE", "OUTPUT"})):
+        st.active_look = 1
+        T.reset(sc, graph)
+        T.apply(sc, T.DUSK, graph)
+        graph.rebuild(sc)
+        open_only(keys)
+        scroll_top()
+        redraw()
+        yield 1.5
+        yield from shot(name, 0, {"preset": "(Nightfall)"})
+        for k, pname in enumerate(T.PRESETS):
+            st.preset = "BUILTIN:" + pname
+            yield settle()
+            yield from shot(name, 1 + 2 * k, {"preset": pname, "stage": "picked"})
+            with bpy.context.temp_override(window=win(), screen=win().screen, area=area()):
+                bpy.ops.render_finish.preset_load()
+            yield settle()
+            yield from shot(name, 2 + 2 * k, {"preset": pname, "stage": "applied"})
+    # Back to the saved Nightfall values for the Compare part.
+    T.reset(sc, graph)
+    T.apply(sc, T.DUSK, graph)
+    graph.rebuild(sc)
+
+    # 5. Snapshot of the raw capture, back to Dusk, Compare on, drag Wipe.
     st.active_look = 0
     redraw()
     yield 0.6
-    shot("compare", 0, {"stage": "capture selected"})
+    yield from shot("compare", 0, {"stage": "capture selected"})
     bpy.ops.render_finish.snapshot()
     redraw()
     yield 0.6
-    shot("compare", 1, {"stage": "snapshot taken"})
+    yield from shot("compare", 1, {"stage": "snapshot taken"})
     st.active_look = 1
     redraw()
     yield 0.6
-    shot("compare", 2, {"stage": "dusk selected"})
+    yield from shot("compare", 2, {"stage": "dusk selected"})
     m = next(x for x in T.MOVES if x["id"] == "wipe")
     st.compare_pos = m["a"]
     st.compare = True
     redraw()
     yield 0.6
-    shot("compare", 3, {"stage": "compare on"})
+    yield from shot("compare", 3, {"stage": "compare on"})
     for i in range(m["frames"]):
         st.compare_pos = T.state_at(m, i)["st.compare_pos"]
         yield settle()
-        shot("wipe", i, {"value": st.compare_pos})
+        yield from shot("wipe", i, {"value": st.compare_pos})
     st.compare = False
     json.dump(LOG, open(os.path.join(OUT, "log.json"), "w"), indent=1)
     print("UI_CAPTURE_DONE", OUT, flush=True)

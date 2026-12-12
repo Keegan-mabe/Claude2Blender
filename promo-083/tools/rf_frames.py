@@ -1,6 +1,6 @@
 """Render Finish frames for the promo, from ONE capture, compositor only.
 python3 rf_frames.py -- <blend with capture> <out_dir> <job> [pct]
-jobs: looks | moves[:id,...] | compare
+jobs: looks | moves[:id,...] | compare | presets
 """
 import bpy, sys, os, json, time
 sys.path.insert(0, '/root/rf083'); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -46,6 +46,13 @@ elif JOB.startswith("moves"):
             T.apply(sc, T.state_at(m, i), graph)
             if m["path"].endswith(("enabled", "lut", "denoise")): graph.rebuild(sc)
             shot(os.path.join(OUT, m["id"], f"{i:03d}"))
+elif JOB == "presets":
+    from render_finish import presets as P
+    for k, pname in enumerate(T.PRESETS):
+        look(T.DUSK)
+        P.apply_dict_to_look(graph.ensure_look(sc), P.load_preset("BUILTIN:" + pname))
+        graph.rebuild(sc)
+        shot(os.path.join(OUT, "presets", pname.replace(" ", "_")))
 elif JOB == "compare":
     every = int(os.environ.get("EVERY", "1"))
     look(T.CAPTURE)

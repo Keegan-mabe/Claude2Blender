@@ -18,7 +18,8 @@ CAPTURE = {}
 # Base finish every edit builds on: the Halo LED and backdrop accent sit at 1.0.
 DUSK = {  # "Nightfall": exactly where the edits in the video end, plus vignette and denoise
     "lm.Key.strength": 0.12,
-    "lm.Halo_LED.strength": 6.0,
+    "lm.Halo_LED.strength": 4.8,
+    "lm.Rim.strength": 2.6,
     "lm.Rim.tint": (1.0, 0.45, 0.12),
     "en.0.intensity": 2.0,
     "warmth": -0.6,
@@ -100,15 +101,22 @@ _edit_base = {"en.0.intensity": 0.0}
 MOVES = []
 
 
-def _move(mid, panel, path, a, b, frames, base):
-    MOVES.append(dict(id=mid, panel=panel, path=path, a=a, b=b, frames=frames, base=dict(base)))
+def _move(mid, panel, path, a, b, frames, base, also=None):
+    """`also`: {path: (a, b)} moved together with the slider, on the same easing."""
+    MOVES.append(dict(id=mid, panel=panel, path=path, a=a, b=b, frames=frames, base=dict(base),
+                      also=dict(also or {})))
     base[path] = b
+    for k, (_, v) in (also or {}).items():
+        base[k] = v
 
 
 _b = dict(_edit_base)
 _move("key", "LIGHTMIX", "lm.Key.strength", 1.0, 0.12, 40, _b)
-_move("halo", "LIGHTMIX", "lm.Halo_LED.strength", 1.0, 6.0, 40, _b)
-_move("rim", "LIGHTMIX", "lm.Rim.tint", (1.0, 1.0, 1.0), (1.0, 0.45, 0.12), 36, _b)
+# Every slider stays inside its soft range (LightMix 0..5): past it Blender rescales the
+# slider mid-drag and the bar jumps back.
+_move("halo", "LIGHTMIX", "lm.Halo_LED.strength", 1.0, 4.8, 44, _b)
+_move("rim", "LIGHTMIX", "lm.Rim.strength", 1.0, 2.6, 40, _b,
+      also={"lm.Rim.tint": ((1.0, 1.0, 1.0), (1.0, 0.45, 0.12))})
 _move("knob", "ENHANCE", "en.0.intensity", 0.0, 2.0, 44, _b)
 _move("warm", "GRADE", "warmth", 0.0, -0.6, 38, _b)
 _b.update(bloom_enabled=True, bloom_threshold=1.6, bloom_size=0.6)
@@ -117,11 +125,18 @@ _b.update(vignette_enabled=True, vignette_amount=0.3, denoise="ACCURATE")
 _move("wipe", "LOOKS", "st.compare_pos", 0.06, 0.94, 70, _b)
 
 
+# Built-in presets shown on top of the finished edit (Apply Preset keeps the LightMix and
+# Enhance edits, and replaces the grade and effects).
+PRESETS = ["Warm Cinematic", "Bold Contrast", "Dark Moody", "Clean Commercial"]
+
+
 def state_at(move, i):
     """Settings for step i (0..frames-1) of a move."""
     t = ease(i / max(move["frames"] - 1, 1))
     s = dict(move["base"])
     s[move["path"]] = lerp(move["a"], move["b"], t)
+    for k, (a, b) in move.get("also", {}).items():
+        s[k] = lerp(a, b, t)
     return s
 
 
