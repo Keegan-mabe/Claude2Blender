@@ -1,0 +1,195 @@
+"""Mac, GUI: screenshot the real Render Finish sidebar at every step of every edit.
+
+"/Applications/Blender 5.0.app/Contents/MacOS/Blender" --factory-startup <prepped.blend> \
+    --python ui_capture_083.py -- <repo_with_render_finish> <out_dir>
+
+Writes <out_dir>/<seq>/<step>.png (the sidebar region only, native Retina pixels) and
+<out_dir>/log.json. Quits Blender when done. Takes about 10 minutes.
+"""
+import json
+import os
+import sys
+import traceback
+
+import bpy
+
+argv = sys.argv[sys.argv.index("--") + 1:]
+REPO, OUT = argv[0], argv[1]
+sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import render_finish  # noqa: E402
+render_finish.register()
+from render_finish import graph, ui as rfui, ops as rfops  # noqa: E402
+import timeline as T  # noqa: E402
+
+os.makedirs(OUT, exist_ok=True)
+pf = bpy.context.preferences
+pf.view.ui_scale = 1.35
+pf.view.show_splash = False
+pf.view.show_tooltips = False
+LOG = {"steps": [], "blender": bpy.app.version_string}
+sc = bpy.context.scene
+st = sc.render_finish
+WAIT = 0.18  # seconds for a redraw after each change
+
+
+def win():
+    return bpy.context.window_manager.windows[0]
+
+
+def area():
+    return max(win().screen.areas, key=lambda a: a.width * a.height)
+
+
+def region(kind):
+    return next(r for r in area().regions if r.type == kind)
+
+
+def open_only(keys):
+    """Re-register the Image Editor panels so only `keys` start open.
+    (Same as clicking those panel headers; the panels themselves are unchanged.)"""
+    mine = [p for p in rfui._panels if "_image_editor_" in p.bl_idname]
+    for p in reversed(mine):
+        bpy.utils.unregister_class(p)
+    for p in mine:
+        key = p.bl_idname.rsplit("_", 1)[1].upper()
+        p.bl_options = set() if key in keys or key == "MAIN" else {"DEFAULT_CLOSED"}
+        bpy.utils.register_class(p)
+    area().tag_redraw()
+
+
+def scroll_top():
+    with bpy.context.temp_override(window=win(), screen=win().screen, area=area(), region=region("UI")):
+        for _ in range(30):
+            bpy.ops.view2d.scroll_up(deltay=60)
+
+
+def shot(seq, i, extra=None):
+    d = os.path.join(OUT, seq)
+    os.makedirs(d, exist_ok=True)
+    full = os.path.join(d, f"_full_{i:03d}.png")
+    a = area()
+    with bpy.context.temp_override(window=win(), screen=win().screen, area=a):
+        bpy.ops.screen.screenshot_area(filepath=full)
+    u = region("UI")
+    img = bpy.data.images.load(full)
+    w, h = img.size
+    import numpy as np
+    px = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(h, w, 4)
+    sx, sy = w / a.width, h / a.height  # screenshot pixels per region pixel
+    x0, y0 = int((u.x - a.x) * sx), int((u.y - a.y) * sy)
+    crop = px[y0:y0 + int(u.height * sy), x0:x0 + int(u.width * sx)].copy()
+    bpy.data.images.remove(img)
+    out = bpy.data.images.new("crop", crop.shape[1], crop.shape[0], alpha=False)
+    out.pixels.foreach_set(crop.ravel())
+    out.filepath_raw = os.path.join(d, f"{i:03d}.png")
+    out.file_format = "PNG"
+    out.save()
+    bpy.data.images.remove(out)
+    os.remove(full)
+    LOG["steps"].append(dict(seq=seq, i=i, ui=[u.x - a.x, u.y - a.y, u.width, u.height],
+                             area=[a.width, a.height], scale=[sx, sy], **(extra or {})))
+
+
+def settle():
+    area().tag_redraw()
+    return WAIT
+
+
+def seq():
+    yield 1.5
+    with bpy.context.temp_override(window=win(), screen=win().screen, area=area()):
+        area().type = "IMAGE_EDITOR"
+    yield 0.5
+    with bpy.context.temp_override(window=win(), screen=win().screen, area=area()):
+        bpy.ops.screen.screen_full_area(use_hide_panels=False)
+    yield 1.0
+    sp = area().spaces.active
+    sp.show_region_ui = True
+    sp.show_region_toolbar = False
+    v = bpy.data.images.get("Viewer Node")
+    if v:
+        sp.image = v
+    yield 0.5
+    region("UI").active_panel_category = "Finish"
+    yield 1.0
+
+    # 1. Overview: the main panel with Looks and LightMix open, raw capture values.
+    st.active_look = 1
+    T.reset(sc, graph)
+    T.apply(sc, T.MOVES[0]["base"], graph)
+    open_only({"LOOKS", "LIGHTMIX"})
+    scroll_top()
+    yield 1.0
+    shot("overview", 0)
+
+    # 2. Every edit, one screenshot per video frame.
+    panels = {}
+    for m in T.MOVES:
+        panels.setdefault(m["panel"], []).append(m)
+    for m in T.MOVES:
+        if m["path"].startswith("st."):
+            continue
+        open_only({m["panel"]})
+        scroll_top()
+        T.reset(sc, graph)
+        T.apply(sc, m["base"], graph)
+        graph.rebuild(sc)
+        yield 0.8
+        for i in range(m["frames"]):
+            T.apply(sc, T.state_at(m, i), graph)
+            yield settle()
+            shot(m["id"], i, {"value": repr(T.state_at(m, i)[m["path"]])})
+
+    # 3. Looks: pick each saved Look in turn.
+    open_only({"LOOKS"})
+    scroll_top()
+    for k in range(len(st.looks)):
+        st.active_look = k
+        yield 0.6
+        shot("looks", k, {"look": st.looks[k].name})
+
+    # 4. Snapshot of the raw capture, back to Dusk, Compare on, drag Wipe.
+    st.active_look = 0
+    yield 0.6
+    shot("compare", 0, {"stage": "capture selected"})
+    bpy.ops.render_finish.snapshot()
+    yield 0.6
+    shot("compare", 1, {"stage": "snapshot taken"})
+    st.active_look = 1
+    yield 0.6
+    shot("compare", 2, {"stage": "dusk selected"})
+    m = next(x for x in T.MOVES if x["id"] == "wipe")
+    st.compare_pos = m["a"]
+    st.compare = True
+    yield 0.6
+    shot("compare", 3, {"stage": "compare on"})
+    for i in range(m["frames"]):
+        st.compare_pos = T.state_at(m, i)["st.compare_pos"]
+        yield settle()
+        shot("wipe", i, {"value": st.compare_pos})
+    st.compare = False
+    json.dump(LOG, open(os.path.join(OUT, "log.json"), "w"), indent=1)
+    print("UI_CAPTURE_DONE", OUT, flush=True)
+    yield 0.5
+    bpy.ops.wm.quit_blender()
+
+
+G = seq()
+
+
+def tick():
+    try:
+        return next(G)
+    except StopIteration:
+        return None
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        json.dump(LOG, open(os.path.join(OUT, "log.json"), "w"), indent=1)
+        print("UI_CAPTURE_FAILED", flush=True)
+        return None
+
+
+bpy.app.timers.register(tick, first_interval=2.0)
