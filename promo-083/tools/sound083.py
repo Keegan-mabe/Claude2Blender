@@ -9,7 +9,8 @@ import numpy as np
 
 SR = 48000
 FPS = 30
-TOTAL = 777
+PN = 96          # Presets beat inserted at frame 557 (see comp083.PRE)
+TOTAL = 777 + PN
 N = int(TOTAL / FPS * SR) + SR
 t = np.arange(N) / SR
 rng = np.random.default_rng(7)
@@ -104,14 +105,18 @@ def tick_run(a, dur, n_ticks, gain=0.025):
 # Timeline (frames -> seconds)
 s = lambda f: f / FPS  # noqa: E731
 whoosh(s(56), 1.2, 0.06)          # inset to capture card
-for f0, frames in ((105, 40), (167, 40), (229, 34), (333, 44), (439, 34), (491, 40), (637, 70)):
+for f0, frames in ((105, 40), (167, 44), (229, 40), (333, 44), (439, 38), (491, 40), (637 + PN, 70)):
     click(s(f0 - 1), 0.11)                       # press
     tick_run(s(f0), frames / FPS, max(4, frames // 5))  # detents while dragging
     click(s(f0 + frames), 0.06, 1800)            # release
-for f in (90, 291, 421, 557, 627, 717):
+for f in (90, 291, 421, 557, 627 + PN, 717 + PN):
     whoosh(s(f) - 0.25, 0.7, 0.05)
+for k in range(4):                               # Presets: pick, then Apply
+    click(s(557 + 12 + 22 * k), 0.07, 2200)
+    click(s(557 + 12 + 22 * k + 6), 0.11)
+    click(s(557 + 12 + 22 * k + 9), 0.06, 1800)
 for f in (588, 601, 614):
-    click(s(f), 0.09, 2000)                      # Looks picked
+    click(s(f + PN), 0.09, 2000)                 # Looks picked
 
 mix = np.stack([L, R], 1)
 mix = mix[: int(TOTAL / FPS * SR)]

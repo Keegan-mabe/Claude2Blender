@@ -28,7 +28,8 @@ OUT = sys.argv[1]
 S = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
 W0, H0 = 2160, 2700
 W, H = int(W0 * S), int(H0 * S)
-TOTAL = 777
+PRE = dict(f0=557, n=96)   # Presets beat, inserted after Colour; later shots keep their own numbering
+TOTAL = 777 + PRE["n"]
 
 
 # ------------------------------------------------------------------ colour
@@ -106,10 +107,12 @@ def ui(name):
 STALE0 = {"key", "warm", "bloom"}  # their first screenshot repeated the previous panel; step 1 == step 0
 
 
+LAG = int(os.environ.get("UI_LAG", "0"))  # the first capture ran one redraw late (1); the settled one does not
+
+
 def ui_move(mid, i):
     m = next(x for x in TL.MOVES if x["id"] == mid)
-    # Blender's screenshot shows the panel one redraw late: screenshot i+1 holds the value of step i
-    i = int(clamp(i + 1, 1, m["frames"] - 1))
+    i = int(clamp(i + LAG, LAG, m["frames"] - 1))
     return ui(f"{mid}/{i:03d}")
 
 
@@ -451,7 +454,7 @@ def shot_relight(c, f):
     a_ui = eout(seg(f, 96, 116))
     urect = ui_card(c, u, UL.REL_UI, box, a_ui, anchor="tr")
     # label + live readout over the render
-    names = {"key": ("Key", "Strength"), "halo": ("Halo_LED", "Strength"), "rim": ("Rim", "Tint")}
+    names = {"key": ("Key", "Strength"), "halo": ("Halo_LED", "Strength"), "rim": ("Rim", "Strength")}
     g, p = names[mid]
     v = move_value(mid, i)
     lab_a = eout(seg(f, f0 - 10, f0 + 4))
@@ -539,6 +542,52 @@ def shot_colour(c, f):
     cursor(c, cx, cy, alpha=a_ui)
 
 
+# -- 4b. Presets: built-in presets applied on top of the finished edit (lights and Enhance kept).
+PRESET_IMG = ["look_Nightfall"] + ["presets/" + n.replace(" ", "_") for n in TL.PRESETS]
+PRE_STEP = 22     # frames per preset
+PRE_IN = 12       # first preset is picked at f0 + PRE_IN
+
+
+def preset_state(f):
+    """(index k of the preset being shown 0..4, blend 0..1 into it, ui screenshot id, press 0..1)."""
+    r = f - PRE["f0"] - PRE_IN
+    if r < 0:
+        return 0, 1.0, 0, 0.0
+    k = min(len(TL.PRESETS), 1 + int(r // PRE_STEP))
+    q = r - (k - 1) * PRE_STEP
+    # picked at q=0, Apply pressed at q=6..9, image turns over q=8..16
+    blend = eio(seg(q, 8, 16))
+    shot_i = 2 * k - 1 if q < 8 else 2 * k
+    press = seg(q, 5, 8) * (1 - seg(q, 9, 12))
+    return k, blend, shot_i, press
+
+
+def shot_presets(c, f):
+    k, blend, shot_i, press = preset_state(f)
+    a = rf(PRESET_IMG[k - 1]) if k > 0 else rf("look_Nightfall")
+    b = rf(PRESET_IMG[k])
+    img = a * (1 - blend) + b * blend
+    c[:] = BASE
+    t_in = eio(seg(f, PRE["f0"], PRE["f0"] + 16))
+    # from the full-bleed Colour shot back into a card
+    render_card(c, img, lrect((0, 0, W0, H0), UL.PRE_RENDER, t_in), lrect((40, 50, W0 - 40, H0 - 50), UL.PRE_SRC, t_in))
+    chapter_head(c, f, PRE["f0"] + 4, "", "Presets")
+    a_ui = eout(seg(f, PRE["f0"] + 4, PRE["f0"] + 18))
+    top = ui_card(c, ui(f"presets/{shot_i:03d}"), UL.PRE_TOP_UI, UL.PRESET_TOP_BOX, a_ui)
+    a_gr = eout(seg(f, PRE["f0"] + 8, PRE["f0"] + 22))
+    ui_card(c, ui(f"presets_grade/{shot_i:03d}"), UL.PRE_GRADE_UI, UL.PRESET_GRADE_BOX, a_gr, anchor="tr")
+    name = TL.PRESETS[k - 1] if k > 0 else "Nightfall"
+    value_chip(c, UL.PRE_RENDER[0] + 36, UL.PRE_RENDER[1] + 120, "Preset", name,
+               eout(seg(f, PRE["f0"] + 6, PRE["f0"] + 18)), live=False)
+    # pointer: on the preset menu while it is picked, glides to Apply Preset, presses, back
+    r = f - PRE["f0"] - PRE_IN
+    q = r - (k - 1) * PRE_STEP
+    m = 0.0 if k == 0 else eio(seg(q, 0, 5)) * (1 - (eio(seg(q, 14, 21)) if k < len(TL.PRESETS) else 0))
+    p0 = UL.preset_point("menu", top, UL.PRESET_TOP_BOX)
+    p1 = UL.preset_point("apply", top, UL.PRESET_TOP_BOX)
+    cursor(c, lerp(p0[0], p1[0], m), lerp(p0[1], p1[1], m), press=press, alpha=a_ui)
+
+
 # -- 5. Looks: triptych of three saved Looks, then the real Compare wipe.
 LOOK = dict(f0=557, end=627)
 
@@ -564,7 +613,8 @@ def shot_looks(c, f):
     a_ui = eout(seg(f, 566, 582))
     k = 1 + min(2, int(max(0, f - 588) // 13))
     # each screenshot shows the Look picked just before it (Blender redraws one step late)
-    shot_for = {1: "looks/002", 2: "looks/003", 3: "compare/000"}
+    shot_for = ({1: "looks/002", 2: "looks/003", 3: "compare/000"} if LAG else
+                {1: "looks/001", 2: "looks/002", 3: "looks/003"})
     lrect_ = ui_card(c, ui(shot_for[k]), UL.LOOKS_UI, UL.LOOKS_BOX, a_ui, anchor="tr")
     lx, ly = UL.look_row(k, lrect_, UL.LOOKS_BOX)
     cursor(c, lx, ly, alpha=a_ui)
@@ -593,7 +643,7 @@ def shot_compare(c, f):
     text(c, "SNAPSHOT", "mono", 28, UL.CMP_RENDER[0] + 36, UL.CMP_RENDER[1] + 64, INK, 0.9 * t_in, weight=520)
     text(c, "NIGHTFALL", "mono", 28, UL.CMP_RENDER[2] - 36, UL.CMP_RENDER[1] + 64, AMBER, 0.9 * t_in, weight=520,
          anchor="rs")
-    u = ui(f"wipe/{min(j + 1, n - 1):03d}")  # one-redraw lag
+    u = ui(f"wipe/{min(j + LAG, n - 1):03d}")
     crect = ui_card(c, u, UL.CMP_UI, UL.WIPE_BOX, eout(seg(f, 630, 646)), anchor="tr")
     cx, cy = UL.cursor_on("wipe", j, crect, UL.WIPE_BOX)
     cursor(c, cx, cy, alpha=eout(seg(f, 630, 646)))
@@ -619,8 +669,14 @@ def shot_close(c, f):
     text(c, "Keegan O'Neill  ·  Ben Trost", "sans", 30, W0 - 120, 2560, MUTE, a, weight=430, anchor="rs")
 
 
+def _later(fn):
+    return lambda c, f: fn(c, f - PRE["n"])
+
+
 SHOTS = [(0, 90, shot_intro), (90, 291, shot_relight), (291, 421, shot_enhance), (421, 557, shot_colour),
-         (557, 627, shot_looks), (627, 717, shot_compare), (717, TOTAL, shot_close)]
+         (557, 557 + PRE["n"], shot_presets),
+         (557 + PRE["n"], 627 + PRE["n"], _later(shot_looks)), (627 + PRE["n"], 717 + PRE["n"], _later(shot_compare)),
+         (717 + PRE["n"], TOTAL, _later(shot_close))]
 
 
 def frame(f):

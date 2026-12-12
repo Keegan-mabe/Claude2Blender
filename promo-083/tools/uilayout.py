@@ -47,7 +47,8 @@ def cursor_on(mid, i, rect, box):
     pts = CURSOR.get(mid)
     if not pts:
         return (rect[0] + (rect[2] - rect[0]) * 0.6, rect[1] + (rect[3] - rect[1]) * 0.5)
-    i = max(1, min(len(pts) - 1, i + 1))  # same one-redraw lag as the screenshots
+    lag = int(os.environ.get("UI_LAG", "0"))
+    i = max(lag, min(len(pts) - 1, i + lag))
     return _map(pts[i], rect, box)
 
 
@@ -56,3 +57,17 @@ def look_row(k, rect, box):
     if not p:
         return (rect[0] + 200, rect[1] + 60 + 40 * k)
     return _map(p, rect, box)
+
+
+# Presets beat: render card on top, the Presets row and Colour Grade as two cards below
+PRE_RENDER = (120, 150, 2040, 1600)
+PRE_SRC = (180, 640, 1980, 1980)
+PRE_TOP_UI = (120, 1680, 1080, 2100)
+PRE_GRADE_UI = (1130, 1680, 2040, 2620)
+PRESET_TOP_BOX = tuple(MEAS.get("PRESET_TOP_BOX", (30, 1250, 640, 1460)))
+PRESET_GRADE_BOX = tuple(MEAS.get("PRESET_GRADE_BOX", (30, 840, 640, 1335)))
+PRESET_PTS = MEAS.get("PRESET_PTS", {"menu": (220, 1350), "apply": (180, 1419)})
+
+
+def preset_point(which, rect, box):
+    return _map(PRESET_PTS[which], rect, box)
