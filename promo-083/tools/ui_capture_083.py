@@ -45,16 +45,30 @@ def region(kind):
     return next(r for r in area().regions if r.type == kind)
 
 
+_ORIG = [p for p in rfui._panels if "_image_editor_" in p.bl_idname]
+_live = list(_ORIG)
+_gen = [0]
+
+
 def open_only(keys):
     """Re-register the Image Editor panels so only `keys` start open.
-    (Same as clicking those panel headers; the panels themselves are unchanged.)"""
-    mine = [p for p in rfui._panels if "_image_editor_" in p.bl_idname]
-    for p in reversed(mine):
+    Blender keeps a panel's open/closed state per bl_idname, so re-registering under the
+    same idname did not close anything; each call registers copies under fresh idnames
+    (same label, draw and order) so DEFAULT_CLOSED takes effect."""
+    for p in reversed(_live):
         bpy.utils.unregister_class(p)
-    for p in mine:
+    _gen[0] += 1
+    suf = f"_c{_gen[0]}"
+    _live.clear()
+    for p in _ORIG:
         key = p.bl_idname.rsplit("_", 1)[1].upper()
-        p.bl_options = set() if key in keys or key == "MAIN" else {"DEFAULT_CLOSED"}
-        bpy.utils.register_class(p)
+        ns = {"bl_idname": p.bl_idname + suf,
+              "bl_options": set() if key in keys or key == "MAIN" else {"DEFAULT_CLOSED"}}
+        if getattr(p, "bl_parent_id", ""):
+            ns["bl_parent_id"] = p.bl_parent_id + suf
+        c = type(p.__name__ + suf, (p,), ns)
+        bpy.utils.register_class(c)
+        _live.append(c)
     area().tag_redraw()
 
 
@@ -93,8 +107,18 @@ def shot(seq, i, extra=None):
                              area=[a.width, a.height], scale=[sx, sy], **(extra or {})))
 
 
+def redraw():
+    """Redraw the window now. Driven from a timer the window was not redrawn on its own,
+    so screenshots repeated a stale frame. Tested on the Mac: only DRAW / DRAW_WIN refresh
+    what screenshot_area reads; tag_redraw and DRAW_WIN_SWAP do not (SWAP right before a
+    screenshot even gave a 1x1 image)."""
+    with bpy.context.temp_override(window=win(), screen=win().screen, area=area()):
+        bpy.ops.wm.redraw_timer(type="DRAW_WIN", iterations=1)
+
+
 def settle():
     area().tag_redraw()
+    redraw()
     return WAIT
 
 
@@ -105,6 +129,7 @@ def seq():
     yield 0.5
     with bpy.context.temp_override(window=win(), screen=win().screen, area=area()):
         bpy.ops.screen.screen_full_area(use_hide_panels=False)
+    redraw()
     yield 1.0
     sp = area().spaces.active
     sp.show_region_ui = True
@@ -114,6 +139,7 @@ def seq():
         sp.image = v
     yield 0.5
     region("UI").active_panel_category = "Finish"
+    redraw()
     yield 1.0
 
     # 1. Overview: the main panel with Looks and LightMix open, raw capture values.
@@ -122,6 +148,7 @@ def seq():
     T.apply(sc, T.MOVES[0]["base"], graph)
     open_only({"LOOKS", "LIGHTMIX"})
     scroll_top()
+    redraw()
     yield 1.0
     shot("overview", 0)
 
@@ -137,6 +164,7 @@ def seq():
         T.reset(sc, graph)
         T.apply(sc, m["base"], graph)
         graph.rebuild(sc)
+        redraw()
         yield 0.8
         for i in range(m["frames"]):
             T.apply(sc, T.state_at(m, i), graph)
@@ -148,22 +176,27 @@ def seq():
     scroll_top()
     for k in range(len(st.looks)):
         st.active_look = k
+        redraw()
         yield 0.6
         shot("looks", k, {"look": st.looks[k].name})
 
     # 4. Snapshot of the raw capture, back to Dusk, Compare on, drag Wipe.
     st.active_look = 0
+    redraw()
     yield 0.6
     shot("compare", 0, {"stage": "capture selected"})
     bpy.ops.render_finish.snapshot()
+    redraw()
     yield 0.6
     shot("compare", 1, {"stage": "snapshot taken"})
     st.active_look = 1
+    redraw()
     yield 0.6
     shot("compare", 2, {"stage": "dusk selected"})
     m = next(x for x in T.MOVES if x["id"] == "wipe")
     st.compare_pos = m["a"]
     st.compare = True
+    redraw()
     yield 0.6
     shot("compare", 3, {"stage": "compare on"})
     for i in range(m["frames"]):
