@@ -433,17 +433,17 @@ def area(name, loc, size, energy, color, shape="RECTANGLE", spread=180, target=(
     return ob
 
 
-area("Key", (-2.3, -2.6, 2.2), 0.9, 150, srgb("#ffe9d2"), sy=3.2, target=(0, 0, 0.95), spread=60)
-area("Fill", (3.0, -2.8, 1.6), 2.4, 40, LAVENDER, sy=3.0, target=(0, 0, 0.9), spread=70)
-rims = [area("Rim", (-1.9, 2.1, 2.1), 0.18, 300, srgb("#d9ccff"), sy=2.6, target=(0, 0, 1.0), spread=60),
-        area("Rim", (2.1, 1.9, 2.3), 0.18, 220, srgb("#d9ccff"), sy=2.6, target=(0, 0, 1.0), spread=60)]
+area("Key", (-2.3, -2.6, 2.2), 0.9, 260, srgb("#ffe9d2"), sy=3.2, target=(0, 0, 0.95), spread=60)
+area("Fill", (3.0, -2.8, 1.6), 2.4, 12, LAVENDER, sy=3.0, target=(0, 0, 0.9), spread=70)
+rims = [area("Rim", (-1.9, 2.1, 2.1), 0.18, 170, srgb("#d9ccff"), sy=2.6, target=(0, 0, 1.0), spread=60),
+        area("Rim", (2.1, 1.9, 2.3), 0.18, 120, srgb("#d9ccff"), sy=2.6, target=(0, 0, 1.0), spread=60)]
 # rims only touch the product, so the plinth top keeps its tone (Cycles light linking)
 prod = bpy.data.collections.new("Rim Receivers")
 for nm in ("Body", "Halo Glass", "Top Plate", "Knob", "Knob Notch", "Steel Sphere"):
     prod.objects.link(bpy.data.objects[nm])
 for r_ in rims:
     r_.light_linking.receiver_collection = prod
-area("Top", (0.2, -0.6, 4.2), 1.6, 45, srgb("#fff3e6"), shape="DISK", target=(0, 0, 0.9), spread=40)
+area("Top", (0.2, -0.6, 4.2), 1.6, 12, srgb("#fff3e6"), shape="DISK", target=(0, 0, 0.9), spread=40)
 sp = bpy.data.lights.new("Accent", "SPOT")
 sp.energy, sp.color = 4200, AMBER[:3]
 sp.spot_size, sp.spot_blend, sp.shadow_soft_size = math.radians(40), 1.0, 0.6
@@ -488,7 +488,7 @@ sc.world = world
 world.use_nodes = True
 bg = world.node_tree.nodes["Background"]
 bg.inputs["Color"].default_value = srgb("#3a2a40")
-bg.inputs["Strength"].default_value = 0.6
+bg.inputs["Strength"].default_value = 0.3
 
 # Camera ------------------------------------------------------------------
 cd = bpy.data.cameras.new("Cam")

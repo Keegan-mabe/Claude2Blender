@@ -46,3 +46,15 @@ elif JOB.startswith("moves"):
             T.apply(sc, T.state_at(m, i), graph)
             if m["path"].endswith(("enabled", "lut", "denoise")): graph.rebuild(sc)
             shot(os.path.join(OUT, m["id"], f"{i:03d}"))
+elif JOB == "compare":
+    every = int(os.environ.get("EVERY", "1"))
+    look(T.CAPTURE)
+    ops.take_snapshot(sc)                 # Snapshot of the raw capture
+    look(T.DUSK)
+    st.compare = True
+    m = next(x for x in T.MOVES if x["id"] == "wipe")
+    graph.rebuild(sc)
+    for i in range(0, m["frames"], every):
+        st.compare_pos = T.state_at(m, i)["st.compare_pos"]
+        graph.set_values(sc)
+        shot(os.path.join(OUT, "wipe", f"{i:03d}"))

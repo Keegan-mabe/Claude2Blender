@@ -16,16 +16,14 @@ FPS = 30
 CAPTURE = {}
 
 # Base finish every edit builds on: the Halo LED and backdrop accent sit at 1.0.
-DUSK = {
-    "lm.Key.strength": 0.35,
-    "lm.Halo_LED.strength": 3.0,
-    "lm.Rim.tint": (0.78, 0.66, 1.0),
-    "en.0.intensity": 0.9,
-    "lm.Accent.strength": 1.8,
-    "warmth": 0.18,
-    "contrast": 1.12,
+DUSK = {  # "Nightfall": exactly where the edits in the video end, plus vignette and denoise
+    "lm.Key.strength": 0.12,
+    "lm.Halo_LED.strength": 6.0,
+    "lm.Rim.tint": (1.0, 0.45, 0.12),
+    "en.0.intensity": 2.0,
+    "warmth": -0.6,
     "bloom_enabled": True,
-    "bloom_strength": 0.35,
+    "bloom_strength": 0.6,
     "bloom_threshold": 1.6,
     "bloom_size": 0.6,
     "vignette_enabled": True,
@@ -34,6 +32,7 @@ DUSK = {
 }
 
 LAVENDER_HOUR = dict(DUSK, **{
+    "lm.Rim.strength": 1.0,
     "lm.Key.strength": 0.8,
     "lm.Key.tint": (0.8, 0.78, 1.0),
     "lm.Halo_LED.strength": 2.2,
@@ -77,7 +76,7 @@ EMBER_NOIR = dict(DUSK, **{
     "grain_amount": 0.025,
 })
 
-LOOKS = [("Capture", CAPTURE), ("Dusk", DUSK), ("Lavender Hour", LAVENDER_HOUR), ("Ember Noir", EMBER_NOIR)]
+LOOKS = [("Capture", CAPTURE), ("Nightfall", DUSK), ("Lavender Hour", LAVENDER_HOUR), ("Ember Noir", EMBER_NOIR)]
 
 ENHANCE_LAYER = {"kind": "REFLECT", "target": "OBJECT", "names": "Knob", "intensity": 0.0, "feather": 2.0}
 
@@ -107,15 +106,13 @@ def _move(mid, panel, path, a, b, frames, base):
 
 
 _b = dict(_edit_base)
-_move("key", "LIGHTMIX", "lm.Key.strength", 1.0, 0.35, 40, _b)
-_move("halo", "LIGHTMIX", "lm.Halo_LED.strength", 1.0, 3.0, 40, _b)
-_move("accent", "LIGHTMIX", "lm.Accent.strength", 1.0, 1.8, 34, _b)
-_move("rim", "LIGHTMIX", "lm.Rim.tint", (1.0, 1.0, 1.0), (0.78, 0.66, 1.0), 34, _b)
-_move("knob", "ENHANCE", "en.0.intensity", 0.0, 0.9, 44, _b)
-_move("warm", "GRADE", "warmth", 0.0, 0.18, 34, _b)
-_b["contrast"] = 1.12  # set with the warmth (one click, shown already set)
+_move("key", "LIGHTMIX", "lm.Key.strength", 1.0, 0.12, 40, _b)
+_move("halo", "LIGHTMIX", "lm.Halo_LED.strength", 1.0, 6.0, 40, _b)
+_move("rim", "LIGHTMIX", "lm.Rim.tint", (1.0, 1.0, 1.0), (1.0, 0.45, 0.12), 36, _b)
+_move("knob", "ENHANCE", "en.0.intensity", 0.0, 2.0, 44, _b)
+_move("warm", "GRADE", "warmth", 0.0, -0.6, 38, _b)
 _b.update(bloom_enabled=True, bloom_threshold=1.6, bloom_size=0.6)
-_move("bloom", "GLOW", "bloom_strength", 0.0, 0.35, 40, _b)
+_move("bloom", "GLOW", "bloom_strength", 0.0, 0.6, 40, _b)
 _b.update(vignette_enabled=True, vignette_amount=0.3, denoise="ACCURATE")
 _move("wipe", "LOOKS", "st.compare_pos", 0.06, 0.94, 70, _b)
 
