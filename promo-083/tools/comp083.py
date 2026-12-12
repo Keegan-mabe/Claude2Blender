@@ -83,10 +83,13 @@ def _read(path):
     return (im.astype(np.float32) / (65535.0 if im.dtype == np.uint16 else 255.0)).copy()
 
 
-@functools.lru_cache(maxsize=48)
+@functools.lru_cache(maxsize=10)
 def rf(name):
-    """A Render Finish frame at full size: 'look_Dusk' or 'key/012'."""
-    return _read(os.path.join(RF, name + ".png"))
+    """A Render Finish frame at full size: 'look_Nightfall' or 'key/012'."""
+    im = _read(os.path.join(RF, name + ".png"))
+    if im.shape[1] != W0:  # preview frames from a smaller capture
+        im = cv2.resize(im, (W0, H0), interpolation=cv2.INTER_LINEAR)
+    return im
 
 
 def rf_move(mid, i):
@@ -95,14 +98,18 @@ def rf_move(mid, i):
     return rf(f"{mid}/{i:03d}")
 
 
-@functools.lru_cache(maxsize=48)
+@functools.lru_cache(maxsize=10)
 def ui(name):
     return _read(os.path.join(UI, name + ".png"))
 
 
+STALE0 = {"key", "warm", "bloom"}  # their first screenshot repeated the previous panel; step 1 == step 0
+
+
 def ui_move(mid, i):
     m = next(x for x in TL.MOVES if x["id"] == mid)
-    i = int(clamp(i, 0, m["frames"] - 1))
+    # Blender's screenshot shows the panel one redraw late: screenshot i+1 holds the value of step i
+    i = int(clamp(i + 1, 1, m["frames"] - 1))
     return ui(f"{mid}/{i:03d}")
 
 
@@ -111,7 +118,7 @@ def crop_scale(img, src, dw, dh):
     x0, y0, x1, y1 = src
     sx, sy = (x1 - x0) / dw, (y1 - y0) / dh
     M = np.float32([[1 / sx, 0, -x0 / sx + 0.5 / sx - 0.5], [0, 1 / sy, -y0 / sy + 0.5 / sy - 0.5]])
-    if sx > 1.5:  # big downscale: area filter first for clean detail
+    if sx >= 2.0:  # big downscale: area filter first for clean detail
         k = int(sx)
         small = cv2.resize(img, (max(1, img.shape[1] // k), max(1, img.shape[0] // k)), interpolation=cv2.INTER_AREA)
         return crop_scale(small, (x0 / k, y0 / k, x1 / k, y1 / k), dw, dh)
@@ -139,6 +146,8 @@ def put(canvas, img, rect, src=None, alpha=1.0, mask=None):
     cov[-1, :] *= 1 - (iy1 - y1)
     a = cov * alpha
     if mask is not None:
+        if mask.shape != a.shape:
+            mask = cv2.resize(mask, (dw, dh), interpolation=cv2.INTER_LINEAR)
         a = a * mask
     cx0, cy0 = max(ix0, 0), max(iy0, 0)
     cx1, cy1 = min(ix1, W), min(iy1, H)
@@ -180,8 +189,9 @@ def line(canvas, a, b, col, w=2, alpha=1.0):
 # ------------------------------------------------------------------ type
 @functools.lru_cache(maxsize=64)
 def font(kind, size, weight=None):
-    path = {"serif": "InstrumentSerif-Regular.ttf", "serif_i": "InstrumentSerif-Italic.ttf",
-            "sans": "InterTight%5Bwght%5D.ttf", "mono": "JetBrainsMono%5Bwght%5D.ttf"}[kind]
+    """Instrument Serif (upright only) for headlines, Inter Tight for text, JetBrains Mono for values."""
+    path = {"display": "InstrumentSerif-Regular.ttf", "sans": "InterTight%5Bwght%5D.ttf",
+            "mono": "JetBrainsMono%5Bwght%5D.ttf"}[kind]
     f = ImageFont.truetype(os.path.join(FONTS, path), max(4, int(round(size * S))))
     if weight and kind in ("sans", "mono"):
         try:
@@ -303,33 +313,33 @@ def chrome(c, f, chapter=None, num=None, alpha=1.0):
     line(c, (120, 186), (W0 - 120, 186), INK, 1.5, 0.16 * alpha)
 
 
-def chapter_head(c, f, f0, num, title, sub, x=120, y=360, size=150, col=INK):
+def chapter_head(c, f, f0, num, title, sub=None, x=120, y=2560, size=150, col=INK, rest=None):
+    """One title per chapter, always bottom-left on the same baseline."""
     t = f - f0
-    text(c, num, "mono", 32, x, y - size * 0.72, AMBER, 1.0, weight=500, reveal=seg(t, 0, 12))
-    text(c, title, "serif", size, x, y + size * 0.18, col, 1.0, reveal=seg(t, 3, 20))
-    if sub:
-        text(c, sub, "sans", 46, x, y + size * 0.18 + 84, col * 0.92, 0.9, weight=420, reveal=seg(t, 8, 26))
+    w = text(c, title, "display", size, x, y, col, 1.0, reveal=seg(t, 0, 18))
+    if rest:
+        text(c, " " + rest, "display", size, x + w, y, LAV, 1.0, reveal=seg(t, 5, 23))
 
 
 def value_chip(c, x, y, label, value, alpha=1.0, live=False):
     """Mono readout that mirrors the slider value shown in the UI."""
     if alpha <= 0:
         return
-    w1 = width(label, "sans", 34, 520, 0.04)
-    w2 = width(value, "mono", 40, 520)
-    fill(c, (x, y - 54, x + w1 + w2 + 92, y + 26), CARD, 0.72 * alpha, radius=40)
+    w1 = width(label, "sans", 44, 520, 0.02)
+    w2 = width(value, "mono", 50, 520)
+    fill(c, (x, y - 68, x + w1 + w2 + 116, y + 32), CARD, 0.74 * alpha, radius=50)
     if live:
-        cy = y - 14
-        fill(c, (x + 26, cy - 7, x + 40, cy + 7), AMBER, alpha, radius=7)
-    text(c, label, "sans", 34, x + 56, y, INK * 0.85, alpha, weight=520, track=0.04)
-    text(c, value, "mono", 40, x + 56 + w1 + 22, y + 1, AMBER, alpha, weight=520)
+        cy = y - 18
+        fill(c, (x + 32, cy - 9, x + 50, cy + 9), AMBER, alpha, radius=9)
+    text(c, label, "sans", 44, x + 70, y, INK * 0.88, alpha, weight=520, track=0.02)
+    text(c, value, "mono", 50, x + 70 + w1 + 26, y + 1, AMBER, alpha, weight=520)
 
 
 # ------------------------------------------------------------------ shots
 def fmt(v):
     if isinstance(v, tuple):
         return "#%02X%02X%02X" % tuple(int(round(clamp(x) ** (1 / 2.2) * 255)) for x in v)
-    return f"{v:.3f}"
+    return f"{v:.2f}"   # same precision as the Blender slider
 
 
 MOVE = {m["id"]: m for m in TL.MOVES}
@@ -355,17 +365,32 @@ def render_card(c, img, rect, src, alpha=1.0, frame=True):
             line(c, a, b, INK, 1.2, 0.12 * alpha)
 
 
-def ui_card(c, img, rect, src, alpha=1.0, radius=26):
+def fit(rect, box, anchor="tl"):
+    """Largest rect inside `rect` with the aspect of `box`."""
+    x0, y0, x1, y1 = rect
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    k = min((x1 - x0) / bw, (y1 - y0) / bh)
+    w, h = bw * k, bh * k
+    ox = x0 if anchor[1] == "l" else (x1 - w if anchor[1] == "r" else (x0 + x1 - w) / 2)
+    oy = y0 if anchor[0] == "t" else (y1 - h if anchor[0] == "b" else (y0 + y1 - h) / 2)
+    return (ox, oy, ox + w, oy + h)
+
+
+def ui_card(c, img, rect, src, alpha=1.0, radius=26, anchor="tl"):
+    rect = fit(rect, src, anchor)
+    if alpha <= 0:
+        return rect
     shadow(c, rect, 0.6 * alpha, 80, 34)
     x0, y0, x1, y1 = rect
     m = Image.new("L", (int(round((x1 - x0) * S)), int(round((y1 - y0) * S))), 0)
     ImageDraw.Draw(m).rounded_rectangle((0, 0, m.width - 1, m.height - 1), int(radius * S), fill=255)
     put(c, img, rect, src, alpha, np.asarray(m, np.float32) / 255)
+    return rect
 
 
 # -- 1. Intro: the finished image, the title, then back to the single capture.
 def shot_intro(c, f):
-    dusk = rf("look_Dusk")
+    dusk = rf("look_Lavender_Hour")
     cap = rf("look_Capture")
     # camera: from a macro on the knurled knob out to the whole image (constant perceived speed)
     k = eio(seg(f, 0, 58), 3)
@@ -392,14 +417,12 @@ def shot_intro(c, f):
     text(c, "Claude2Blender", "sans", 40, 120, 2120, INK, fo, weight=560, track=0.02, reveal=seg(f, 14, 30))
     w = width("Claude2Blender", "sans", 40, 560, 0.02)
     text(c, "0.8.3", "mono", 36, 120 + w + 24, 2120, AMBER, fo, weight=500, reveal=seg(f, 18, 34))
-    text(c, "Render Finish", "serif", 250, 108, 2370, INK, fo, reveal=seg(f, 22, 44))
-    text(c, "One render. Endless possibilities.", "serif_i", 64, 120, 2490, INK * 0.9, fo, reveal=seg(f, 32, 50))
+    text(c, "Render Finish", "display", 250, 108, 2370, INK, fo, reveal=seg(f, 22, 44))
     # after the inset: name what we are looking at
     if t > 0:
-        chrome(c, f, "RENDER FINISH", alpha=seg(f, 70, 86))
         x0, y0, x1, y1 = UL.CAPTURE_CARD
-        text(c, "One Cycles render.", "serif", 120, 120, 2420, INK, 1.0, reveal=seg(f, 74, 94))
-        text(c, "CAPTURE  ·  2160×2700  ·  8 LIGHT GROUPS", "mono", 30, 124, y1 + 64, MUTE, seg(f, 80, 92),
+        text(c, "One Cycles render.", "display", 150, 120, 2560, INK, 1.0, reveal=seg(f, 74, 94))
+        text(c, "CAPTURE  ·  2160×2700  ·  8 LIGHT GROUPS", "mono", 36, 124, y1 + 64, MUTE, seg(f, 80, 92),
              weight=480)
 
 
@@ -410,7 +433,6 @@ REL = dict(f0=90, key=105, halo=167, rim=229, end=291)
 def shot_relight(c, f):
     c[:] = BASE
     t_in = eio(seg(f, 90, 106))
-    chrome(c, f, "01 — LIGHTMIX")
     if f < REL["halo"]:
         mid, f0 = "key", REL["key"]
     elif f < REL["rim"]:
@@ -422,30 +444,22 @@ def shot_relight(c, f):
     rect = lrect(UL.CAPTURE_CARD, UL.REL_RENDER, t_in)
     src = lrect((0, 0, W0, H0), UL.REL_SRC, t_in)
     render_card(c, img, rect, src)
-    chapter_head(c, f, 92, "01", "Relight", None, x=120, y=330, size=132)
-    text(c, "Render once. Relight freely.", "sans", 44, W0 - 120, 330 + 22, INK * 0.9, seg(f, 100, 118),
-         weight=420, anchor="rs")
+    chapter_head(c, f, 94, "01", "Relight")
     # the UI: the box of the light group being changed, enlarged
     box = UL.LIGHTMIX_BOX[mid]
     u = ui_move(mid, i)
     a_ui = eout(seg(f, 96, 116))
-    urect = UL.REL_UI
-    ui_card(c, u, urect, box, a_ui)
+    urect = ui_card(c, u, UL.REL_UI, box, a_ui, anchor="tr")
     # label + live readout over the render
     names = {"key": ("Key", "Strength"), "halo": ("Halo_LED", "Strength"), "rim": ("Rim", "Tint")}
     g, p = names[mid]
     v = move_value(mid, i)
     lab_a = eout(seg(f, f0 - 10, f0 + 4))
-    value_chip(c, UL.REL_RENDER[0] + 36, UL.REL_RENDER[1] + 100, f"{g}  ·  {p}", fmt(v), lab_a,
+    value_chip(c, UL.REL_RENDER[0] + 36, UL.REL_RENDER[1] + 120, f"{g}  ·  {p}", fmt(v), lab_a,
                live=0 < f - f0 < MOVE[mid]["frames"])
     # cursor on the real control: slider fill edge (or the tint swatch)
     cx, cy = UL.cursor_on(mid, i, urect, box)
-    press = 1.0 if 0 <= f - f0 < MOVE[mid]["frames"] else 0.0
-    click_in = seg(f, f0 - 6, f0)
-    cursor(c, cx, cy, press=0.0 if press == 0 else min(1, (f - f0) / 4) * 0 + (1 if press else 0) * 0.0,
-           alpha=a_ui)
-    if f0 - 6 <= f <= f0 + 6:
-        cursor(c, cx, cy, press=click_in, alpha=0)
+    cursor(c, cx, cy, press=seg(f, f0 - 5, f0) if f < f0 else 0.0, alpha=a_ui)
 
 
 # -- 3. Enhance: image column left, the real Enhance panel right.
@@ -471,7 +485,6 @@ def knob_mask():
 
 def shot_enhance(c, f):
     c[:] = BASE
-    chrome(c, f, "02 — ENHANCE")
     t_in = eio(seg(f, 291, 312))
     i = mstep(f, ENH["move"], "knob")
     img = rf_move("knob", i)
@@ -483,18 +496,14 @@ def shot_enhance(c, f):
         e = knob_mask()
         img = img * (1 - e * o * 0.9) + AMBER * e * o * 0.9
     render_card(c, img, lrect(UL.REL_RENDER, rect, t_in), src)
-    chapter_head(c, f, 296, "02", "Enhance", None, x=120, y=330, size=132)
-    text(c, "Every detail, in your control.", "sans", 44, W0 - 120, 352, INK * 0.9, seg(f, 304, 322),
-         weight=420, anchor="rs")
+    chapter_head(c, f, 298, "02", "Enhance")
     u = ui_move("knob", i)
     a_ui = eout(seg(f, 300, 320))
-    ui_card(c, u, UL.ENH_UI, UL.ENHANCE_BOX, a_ui)
+    erect = ui_card(c, u, UL.ENH_UI, UL.ENHANCE_BOX, a_ui)
     v = move_value("knob", i)
-    value_chip(c, UL.ENH_RENDER[0] + 36, UL.ENH_RENDER[3] - 60, "Reflections  ·  Knob", fmt(v),
+    value_chip(c, UL.ENH_RENDER[0] + 36, UL.ENH_RENDER[1] + 120, "Reflections  ·  Knob", fmt(v),
                eout(seg(f, 318, 332)), live=0 < f - ENH["move"] < MOVE["knob"]["frames"])
-    text(c, "Body, glass and stone stay exactly as rendered.", "sans", 38, 120, 2560, MUTE,
-         seg(f, 372, 388), weight=430, reveal=seg(f, 372, 392))
-    cx, cy = UL.cursor_on("knob", i, UL.ENH_UI, UL.ENHANCE_BOX)
+    cx, cy = UL.cursor_on("knob", i, erect, UL.ENHANCE_BOX)
     cursor(c, cx, cy, alpha=a_ui)
 
 
@@ -519,18 +528,12 @@ def shot_colour(c, f):
     g = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
     shade = (np.clip((0.32 - g) / 0.32, 0, 1) ** 1.5 * 0.8 + np.clip((g - 0.62) / 0.38, 0, 1) ** 1.4 * 0.55) * t_in
     c[:] = c * (1 - shade) + BG * shade
-    chrome(c, f, "03 — COLOUR & ATMOSPHERE", alpha=t_in)
-    chapter_head(c, f, 428, "03", "Colour", None, x=120, y=360, size=132)
-    text(c, "and atmosphere", "serif_i", 132, 120 + width("Colour ", "serif", 132), 360 + 132 * 0.18, INK,
-         1.0, reveal=seg(f, 436, 452))
-    text(c, "Grade it like film. Change your mind freely.", "sans", 44, 120, 470, INK * 0.9, seg(f, 440, 456),
-         weight=420, reveal=seg(f, 440, 458))
+    chapter_head(c, f, 430, "03", "Colour", rest="and atmosphere")
     u = ui_move(mid, i)
     a_ui = eout(seg(f, 432, 450))
-    rect = UL.COL_UI[mid]
-    ui_card(c, u, rect, box, a_ui)
+    rect = ui_card(c, u, UL.COL_UI[mid], box, a_ui, anchor="br")
     names = {"warm": "Colour Grade  ·  Warmth", "bloom": "Bloom  ·  Strength"}
-    value_chip(c, 120, 2560, names[mid], fmt(move_value(mid, i)), eout(seg(f, f0 - 10, f0 + 2)),
+    value_chip(c, 120, 240, names[mid], fmt(move_value(mid, i)), eout(seg(f, f0 - 10, f0 + 2)),
                live=0 < f - f0 < MOVE[mid]["frames"])
     cx, cy = UL.cursor_on(mid, i, rect, box)
     cursor(c, cx, cy, alpha=a_ui)
@@ -542,30 +545,28 @@ LOOK = dict(f0=557, end=627)
 
 def shot_looks(c, f):
     c[:] = BASE
-    chrome(c, f, "04 — LOOKS")
-    chapter_head(c, f, 560, "04", "Looks", None, x=120, y=330, size=132)
-    text(c, "One render. More directions.", "sans", 44, W0 - 120, 352, INK * 0.9, seg(f, 566, 582), weight=420,
-         anchor="rs")
-    names = ["Dusk", "Lavender Hour", "Ember Noir"]
+    chapter_head(c, f, 562, "04", "Looks")
+    names = ["Nightfall", "Lavender Hour", "Ember Noir"]
     x0, y0, x1, y1 = UL.TRIPTYCH
     gap = 24
     cw = (x1 - x0 - 2 * gap) / 3
     for k, n in enumerate(names):
         img = rf("look_" + n.replace(" ", "_"))
-        t = eio(seg(f, 562 + k * 7, 586 + k * 7))
+        t = 1.0 if k == 0 else eio(seg(f, 555 + k * 4, 569 + k * 4))
         cx0 = x0 + k * (cw + gap)
         # same crop window in every panel: a match cut across the Looks
         sx0 = UL.TRI_SRC[0] + (UL.TRI_SRC[2] - UL.TRI_SRC[0]) * (k / 3)
         sx1 = UL.TRI_SRC[0] + (UL.TRI_SRC[2] - UL.TRI_SRC[0]) * ((k + 1) / 3)
         ty = (1 - t) * 160
         render_card(c, img, (cx0, y0 + ty, cx0 + cw, y1 + ty), (sx0, UL.TRI_SRC[1], sx1, UL.TRI_SRC[3]), t)
-        text(c, f"0{k + 1}", "mono", 28, cx0, y1 + 70, AMBER, t, weight=500)
-        text(c, n, "serif_i", 64, cx0, y1 + 140, INK, t, reveal=seg(f, 570 + k * 7, 590 + k * 7))
+        text(c, n, "display", 64, cx0, y1 + 96, INK, t, reveal=seg(f, 562 + k * 4, 580 + k * 4))
     # the real Looks list, active row stepping through the Looks
-    a_ui = eout(seg(f, 572, 590))
-    k = 1 + min(2, int(max(0, f - 590) // 12))
-    ui_card(c, ui(f"looks/{k:03d}"), UL.LOOKS_UI, UL.LOOKS_BOX, a_ui)
-    lx, ly = UL.look_row(k, UL.LOOKS_UI, UL.LOOKS_BOX)
+    a_ui = eout(seg(f, 566, 582))
+    k = 1 + min(2, int(max(0, f - 588) // 13))
+    # each screenshot shows the Look picked just before it (Blender redraws one step late)
+    shot_for = {1: "looks/002", 2: "looks/003", 3: "compare/000"}
+    lrect_ = ui_card(c, ui(shot_for[k]), UL.LOOKS_UI, UL.LOOKS_BOX, a_ui, anchor="tr")
+    lx, ly = UL.look_row(k, lrect_, UL.LOOKS_BOX)
     cursor(c, lx, ly, alpha=a_ui)
 
 
@@ -574,10 +575,7 @@ CMP = dict(f0=627, wipe=637, end=717)
 
 def shot_compare(c, f):
     c[:] = BASE
-    chrome(c, f, "05 — SNAPSHOT & COMPARE")
-    chapter_head(c, f, 628, "05", "Compare", None, x=120, y=330, size=132)
-    text(c, "Before and after, one drag apart.", "sans", 44, W0 - 120, 352, INK * 0.9, seg(f, 632, 648),
-         weight=420, anchor="rs")
+    chapter_head(c, f, 630, "05", "Compare")
     m = MOVE["wipe"]
     n = m["frames"]
     i = mstep(f, CMP["wipe"], "wipe")
@@ -588,12 +586,16 @@ def shot_compare(c, f):
     pos = move_value("wipe", j)
     xs = UL.CMP_RENDER[0] + (UL.CMP_RENDER[2] - UL.CMP_RENDER[0]) * ((pos * W0 - UL.CMP_SRC[0]) /
                                                                         (UL.CMP_SRC[2] - UL.CMP_SRC[0]))
+    # presentation guide on the real split position
+    lt = seg(f, CMP["wipe"] - 6, CMP["wipe"] + 4)
+    line(c, (xs, UL.CMP_RENDER[1]), (xs, UL.CMP_RENDER[3]), INK, 3, 0.85 * lt)
+    fill(c, (xs - 30, (UL.CMP_RENDER[1] + UL.CMP_RENDER[3]) / 2 - 30, xs + 30, (UL.CMP_RENDER[1] + UL.CMP_RENDER[3]) / 2 + 30), INK, 0.9 * lt, radius=30)
     text(c, "SNAPSHOT", "mono", 28, UL.CMP_RENDER[0] + 36, UL.CMP_RENDER[1] + 64, INK, 0.9 * t_in, weight=520)
-    text(c, "DUSK", "mono", 28, UL.CMP_RENDER[2] - 36, UL.CMP_RENDER[1] + 64, AMBER, 0.9 * t_in, weight=520,
+    text(c, "NIGHTFALL", "mono", 28, UL.CMP_RENDER[2] - 36, UL.CMP_RENDER[1] + 64, AMBER, 0.9 * t_in, weight=520,
          anchor="rs")
-    u = ui(f"wipe/{j:03d}")
-    ui_card(c, u, UL.CMP_UI, UL.WIPE_BOX, eout(seg(f, 630, 646)))
-    cx, cy = UL.cursor_on("wipe", j, UL.CMP_UI, UL.WIPE_BOX)
+    u = ui(f"wipe/{min(j + 1, n - 1):03d}")  # one-redraw lag
+    crect = ui_card(c, u, UL.CMP_UI, UL.WIPE_BOX, eout(seg(f, 630, 646)), anchor="tr")
+    cx, cy = UL.cursor_on("wipe", j, crect, UL.WIPE_BOX)
     cursor(c, cx, cy, alpha=eout(seg(f, 630, 646)))
 
 
@@ -607,8 +609,8 @@ def shot_close(c, f):
     g = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
     shade = np.clip((g - 0.5) / 0.5, 0, 1) ** 1.3 * 0.85 * t
     c[:] = c * (1 - shade) + BG * shade
-    text(c, "One render.", "serif", 200, 120, 2150, INK, 1.0, reveal=seg(f, 728, 748))
-    text(c, "Endless possibilities.", "serif_i", 200, 120, 2340, INK, 1.0, reveal=seg(f, 736, 756))
+    text(c, "One render.", "display", 200, 120, 2150, INK, 1.0, reveal=seg(f, 728, 748))
+    text(c, "Endless possibilities.", "display", 200, 120, 2340, LAV, 1.0, reveal=seg(f, 736, 756))
     a = seg(f, 748, 764)
     text(c, "Claude2Blender", "sans", 40, 120, 2560, INK, a, weight=600, track=0.02)
     w = width("Claude2Blender", "sans", 40, 600, 0.02)

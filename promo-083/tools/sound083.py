@@ -110,7 +110,7 @@ for f0, frames in ((105, 40), (167, 40), (229, 34), (333, 44), (439, 34), (491, 
     click(s(f0 + frames), 0.06, 1800)            # release
 for f in (90, 291, 421, 557, 627, 717):
     whoosh(s(f) - 0.25, 0.7, 0.05)
-for f in (590, 602, 614):
+for f in (588, 601, 614):
     click(s(f), 0.09, 2000)                      # Looks picked
 
 mix = np.stack([L, R], 1)
