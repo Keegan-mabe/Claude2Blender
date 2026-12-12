@@ -82,9 +82,15 @@ def scroll_top():
 import numpy as np  # noqa: E402
 
 
+_n = [0]
+
+
 def grab():
     """Screenshot the area once and return the sidebar crop (float RGBA, bottom-up) and its geometry."""
-    full = os.path.join(OUT, "_grab.png")
+    # A new file name every time: re-loading the same path returned Blender's cached pixels,
+    # so every grab (and every saved frame) was the very first screenshot.
+    _n[0] += 1
+    full = os.path.join(OUT, f"_grab_{_n[0]:05d}.png")
     a = area()
     with bpy.context.temp_override(window=win(), screen=win().screen, area=a):
         bpy.ops.screen.screenshot_area(filepath=full)
@@ -114,7 +120,8 @@ def shot(seq, i, extra=None):
     for tries in range(1, 9):
         redraw()
         yield STEP
-        redraw()
+        # No redraw right here: a redraw immediately before screenshot_area made every
+        # grab return the same stale frame on the Mac (the tick in between is needed).
         crop, geo = grab()
         if last is not None and crop.shape == last.shape and np.array_equal(crop, last):
             break
@@ -234,9 +241,13 @@ def seq():
     graph.rebuild(sc)
 
     # 5. Snapshot of the raw capture, back to Dusk, Compare on, drag Wipe.
+    #    Looks panel open again (the presets part left Colour Grade open and Looks closed,
+    #    which hid the Compare button and the Wipe slider).
+    open_only({"LOOKS"})
+    scroll_top()
     st.active_look = 0
     redraw()
-    yield 0.6
+    yield 1.5
     yield from shot("compare", 0, {"stage": "capture selected"})
     bpy.ops.render_finish.snapshot()
     redraw()
