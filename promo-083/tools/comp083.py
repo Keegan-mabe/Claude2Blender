@@ -29,7 +29,9 @@ S = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
 W0, H0 = 2160, 2700
 W, H = int(W0 * S), int(H0 * S)
 PRE = dict(f0=557, n=96)   # Presets beat, inserted after Colour; later shots keep their own numbering
-TOTAL = 777 + PRE["n"]
+IX = 50    # intro hold on the capture card so "One Cycles render." can be read
+LX = 40    # Looks hold
+TOTAL = 777 + PRE["n"] + IX + LX
 
 
 # ------------------------------------------------------------------ colour
@@ -608,16 +610,7 @@ def shot_looks(c, f):
         sx1 = UL.TRI_SRC[0] + (UL.TRI_SRC[2] - UL.TRI_SRC[0]) * ((k + 1) / 3)
         ty = (1 - t) * 160
         render_card(c, img, (cx0, y0 + ty, cx0 + cw, y1 + ty), (sx0, UL.TRI_SRC[1], sx1, UL.TRI_SRC[3]), t)
-        text(c, n, "display", 64, cx0, y1 + 96, INK, t, reveal=seg(f, 562 + k * 4, 580 + k * 4))
-    # the real Looks list, active row stepping through the Looks
-    a_ui = eout(seg(f, 566, 582))
-    k = 1 + min(2, int(max(0, f - 588) // 13))
-    # each screenshot shows the Look picked just before it (Blender redraws one step late)
-    shot_for = ({1: "looks/002", 2: "looks/003", 3: "compare/000"} if LAG else
-                {1: "looks/001", 2: "looks/002", 3: "looks/003"})
-    lrect_ = ui_card(c, ui(shot_for[k]), UL.LOOKS_UI, UL.LOOKS_BOX, a_ui, anchor="tr")
-    lx, ly = UL.look_row(k, lrect_, UL.LOOKS_BOX)
-    cursor(c, lx, ly, alpha=a_ui)
+        text(c, n, "display", 80, cx0, y1 + 110, INK, t, reveal=seg(f, 562 + k * 4, 580 + k * 4))
 
 
 CMP = dict(f0=627, wipe=637, end=717)
@@ -669,14 +662,21 @@ def shot_close(c, f):
     text(c, "Keegan O'Neill  ·  Ben Trost", "sans", 30, W0 - 120, 2560, MUTE, a, weight=430, anchor="rs")
 
 
-def _later(fn):
-    return lambda c, f: fn(c, f - PRE["n"])
+def _off(fn, d):
+    return lambda c, f: fn(c, f - d)
 
 
-SHOTS = [(0, 90, shot_intro), (90, 291, shot_relight), (291, 421, shot_enhance), (421, 557, shot_colour),
-         (557, 557 + PRE["n"], shot_presets),
-         (557 + PRE["n"], 627 + PRE["n"], _later(shot_looks)), (627 + PRE["n"], 717 + PRE["n"], _later(shot_compare)),
-         (717 + PRE["n"], TOTAL, _later(shot_close))]
+# Shots keep their own frame numbering; the offsets insert the intro hold, the Presets beat and the Looks hold.
+_P0 = 557 + IX
+_L0 = _P0 + PRE["n"]
+_C0 = _L0 + 70 + LX
+SHOTS = [(0, 90 + IX, shot_intro),
+         (90 + IX, 291 + IX, _off(shot_relight, IX)), (291 + IX, 421 + IX, _off(shot_enhance, IX)),
+         (421 + IX, _P0, _off(shot_colour, IX)),
+         (_P0, _L0, _off(shot_presets, IX)),
+         (_L0, _C0, _off(shot_looks, _L0 - 557)),
+         (_C0, _C0 + 90, _off(shot_compare, _C0 - 627)),
+         (_C0 + 90, TOTAL, _off(shot_close, _C0 - 627))]
 
 
 def frame(f):

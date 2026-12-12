@@ -9,8 +9,20 @@ import numpy as np
 
 SR = 48000
 FPS = 30
-PN = 96          # Presets beat inserted at frame 557 (see comp083.PRE)
-TOTAL = 777 + PN
+PN, IX, LX = 96, 50, 40   # Presets beat, intro hold, Looks hold (see comp083)
+TOTAL = 777 + PN + IX + LX
+SC = TOTAL / 777          # stretch for the pad, which was written for the 777-frame cut
+
+
+def tm(f):
+    """Frame in the original 777-frame numbering -> frame in this cut."""
+    if f >= 90:
+        f += IX
+    if f >= 557 + IX:
+        f += PN
+    if f >= 627 + IX + PN:
+        f += LX
+    return f
 N = int(TOTAL / FPS * SR) + SR
 t = np.arange(N) / SR
 rng = np.random.default_rng(7)
@@ -52,6 +64,7 @@ R = np.zeros(N)
 chords = [(0.0, 9.6, [50, 57, 62, 64, 69]), (9.6, 14.0, [47, 54, 59, 62, 66]),
           (14.0, 18.6, [43, 50, 55, 59, 64]), (18.6, 22.0, [45, 52, 57, 61, 64]),
           (22.0, 26.5, [50, 57, 62, 66, 69, 74])]
+chords = [(a * SC, b * SC, ns) for a, b, ns in chords]
 for a, b, ns in chords:
     e = env(max(0, a - 0.4), min(b + 0.6, N / SR), 0.9, 1.1)
     for k, m in enumerate(ns):
@@ -70,7 +83,7 @@ L += air * 0.02 * env(0, N / SR - 0.5, 2, 2)
 R += np.roll(air, 977) * 0.02 * env(0, N / SR - 0.5, 2, 2)
 
 # Sub on the title and the close
-for a, b, m in ((0.7, 3.4, 38), (24.0, 26.5, 38)):
+for a, b, m in ((0.7, 3.4, 38), (tm(717) / FPS + 0.2, TOTAL / FPS, 38)):
     e = env(a, b, 0.05, 1.6)
     s = np.sin(2 * np.pi * note(m) * t) * e * 0.10
     L += s
@@ -97,26 +110,34 @@ def whoosh(a, dur, gain=0.08):
     R[i:i + n] += nz * e * gain * (0.4 + x * 0.6)
 
 
-def tick_run(a, dur, n_ticks, gain=0.025):
-    for k in range(n_ticks):
-        click(a + dur * (k / n_ticks), gain, 3200)
+def slide(a, dur, gain=0.035, fc=1500):
+    """Soft continuous slide: band-passed noise whose loudness follows the slider's speed
+    (the derivative of the smootherstep easing), brightening a little as it travels."""
+    i = int(a * SR)
+    n = int(dur * SR)
+    nz = rng.standard_normal(n + SR // 4)
+    F = np.fft.rfft(nz)
+    fr = np.fft.rfftfreq(len(nz), 1 / SR)
+    F *= np.exp(-0.5 * ((fr - fc) / 700) ** 2) + 0.35 * np.exp(-0.5 * ((fr - 450) / 250) ** 2)
+    nz = np.fft.irfft(F, len(nz))[:n]
+    nz /= np.abs(nz).max() + 1e-9
+    x = np.linspace(0, 1, n)
+    speed = 30 * x ** 2 * (1 - x) ** 2 / 1.875        # 0..1, peak mid-move
+    e = np.sqrt(speed) * np.minimum(1, x * n / (0.03 * SR)) * np.minimum(1, (1 - x) * n / (0.06 * SR))
+    L[i:i + n] += nz * e * gain
+    R[i:i + n] += np.roll(nz, 37) * e * gain * 0.92
 
 
-# Timeline (frames -> seconds)
-s = lambda f: f / FPS  # noqa: E731
+# Timeline (frames -> seconds), frames in the original numbering through tm()
+s = lambda f: tm(f) / FPS  # noqa: E731
 whoosh(s(56), 1.2, 0.06)          # inset to capture card
-for f0, frames in ((105, 40), (167, 44), (229, 40), (333, 44), (439, 38), (491, 40), (637 + PN, 70)):
-    click(s(f0 - 1), 0.11)                       # press
-    tick_run(s(f0), frames / FPS, max(4, frames // 5))  # detents while dragging
-    click(s(f0 + frames), 0.06, 1800)            # release
-for f in (90, 291, 421, 557, 627 + PN, 717 + PN):
+for f0, frames in ((105, 40), (167, 44), (229, 40), (333, 44), (439, 38), (491, 40), (637, 70)):
+    slide(s(f0), frames / FPS)
+for f in (90, 291, 421, 557, 627, 717):
     whoosh(s(f) - 0.25, 0.7, 0.05)
-for k in range(4):                               # Presets: pick, then Apply
-    click(s(557 + 12 + 22 * k), 0.07, 2200)
-    click(s(557 + 12 + 22 * k + 6), 0.11)
-    click(s(557 + 12 + 22 * k + 9), 0.06, 1800)
-for f in (588, 601, 614):
-    click(s(f + PN), 0.09, 2000)                 # Looks picked
+whoosh((557 + IX) / FPS - 0.25, 0.7, 0.05)      # into Presets
+for k in range(4):                               # Presets: Apply Preset (a button, one soft click)
+    click((557 + IX + 12 + 22 * k + 6) / FPS, 0.05, 1600)
 
 mix = np.stack([L, R], 1)
 mix = mix[: int(TOTAL / FPS * SR)]
