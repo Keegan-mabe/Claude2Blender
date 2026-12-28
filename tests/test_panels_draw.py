@@ -18,7 +18,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 import claude2blender as addon  # noqa: E402
 
 addon.register()
-from claude2blender import ui, operators  # noqa: E402
+from claude2blender import ui, operators, studio  # noqa: E402
 
 FUNCS = bpy.types.UILayout.bl_rna.functions
 calls = []
@@ -62,10 +62,12 @@ class FakePanel:
 
 
 def draw_all(label):
-    for cls in (ui.C2B_PT_main, ui.C2B_PT_selection, ui.C2B_PT_references, ui.C2B_PT_apply, ui.C2B_PT_history, ui.C2B_PT_help):
+    for cls in (ui.C2B_PT_main, ui.C2B_PT_selection, ui.C2B_PT_references, ui.C2B_PT_apply, ui.C2B_PT_history, ui.C2B_PT_help, studio.C2B_PT_studio):
         p = FakePanel()
         if hasattr(cls, "draw_header"):
             cls.draw_header(p, bpy.context)
+        if hasattr(cls, "draw_header_preset"):
+            cls.draw_header_preset(p, bpy.context)
         cls.draw(p, bpy.context)
     print("  ok: panels draw:", label)
 
@@ -123,6 +125,9 @@ draw_all("completed: scene summary")
 state.status = "Blocked by Allowed Changes. Camera is off: changed camera settings of Camera"
 state.last_apply_ok = False
 draw_all("blocked status")
+state.proposal_pending = True; state.proposal_code = "x = 1"; state.blocked_perms = "camera,visibility"
+draw_all("blocked status with the allow-and-retry button")
+state.proposal_pending = False; state.blocked_perms = ""
 ui.C2B_UL_references.draw_item(None, bpy.context, Layout(), state, r, 0, state, "active_reference", 0)
 
 bpy.app.driver_namespace["claude2blender"].stage_proposal("x = 1\ny = 2", "demo")

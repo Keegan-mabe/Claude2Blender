@@ -44,6 +44,21 @@ request shows the current state (target_materials, scene.layout) after previous 
 
 If the request is unclear or impossible within the rules, return empty code and ask briefly in message."""
 
+# Short, version-safe notes distilled from the Claude4Blender skills (skills/blender-craft: api-changes-5x, pbr-values,
+# fog-volumetrics). Kept small on purpose: every request carries it.
+BLENDER_NOTES_PROMPT = """Blender notes (the user may run 4.2 up to 5.x: check bpy.app.version when it matters, never guess):
+- Find shader nodes by `node.type` (e.g. "BSDF_PRINCIPLED"), not by name: names are localised. Principled inputs are named
+  "Subsurface Weight", "Specular IOR Level", "Transmission Weight", "Coat Weight", "Sheen Weight", "Emission Color" (4.0+);
+  read the real names from `node.inputs` when unsure.
+- Blender 5.x: `material.use_nodes` / `world.use_nodes` are deprecated (new materials already have Principled BSDF + Output,
+  so guard with `if mat.node_tree is None`); the compositor tree is `scene.compositing_node_group`; the EEVEE engine id is
+  "BLENDER_EEVEE" (4.2-4.5 used "BLENDER_EEVEE_NEXT"); set `image_settings.media_type` before `file_format`.
+- AgX is the default view transform; Base Color and light colours are linear (convert from sRGB).
+- Real-world starting values instead of guesses: white plastic albedo sRGB 220-230, roughness 0.2-0.5; black plastic 30-45,
+  roughness 0.3-0.6; black rubber about 50, roughness 0.8-0.95; aluminium F0 (0.913, 0.922, 0.924), roughness 0.2-0.5; steel
+  (0.56, 0.57, 0.58), roughness 0.3-0.6; chromium roughness 0.02-0.15; glass roughness 0, IOR 1.5; ceramic 230-240, roughness
+  0.05-0.2. Lacquer or car paint is a base layer plus Coat Weight 1; ABS, soft-touch and rubber are not glossy-coated."""
+
 MATERIAL_PROMPT = """Material mode:
 - ALWAYS put materials on the targets with `assign_material(mat)`. It applies to exactly the selected objects
   (Object Mode) or exactly the selected faces (Edit Mode), and leaves every other face and object unchanged.
@@ -124,6 +139,13 @@ Blender scene (never a picture pasted into the background).
   Overexposure is the most common mistake; if the reference has dark areas, keep them dark.
 - Works in EEVEE and Cycles: use light size for softness (no engine-specific hacks), keep the render engine
   and output resolution unchanged, and don't change the camera unless Camera is allowed.
+- Light linking (4.0+): `light_obj.light_linking.receiver_collection` / `blocker_collection` limit what a light affects, e.g. a
+  rim that must not touch the backdrop. Area lights that are small and very bright cause fireflies in Cycles: make them bigger
+  and lower the power. Lights should have a believable source; a film look is usually one dominant key plus a weak rim.
+- Atmosphere (only if the reference shows haze or light shafts, and only if Allowed Changes permit new objects): use one thin
+  volume, not world fog: a Principled Volume density about 0.002-0.005 (visibility 2 km is 0.002), anisotropy 0.3-0.6, Cycles
+  volume bounces 0. Above about 0.008 the blacks lift and it looks foggy. Light linking, volumes and new objects may not be
+  covered by Undo/History: say so in `message` so the user knows Ctrl+Z may be needed.
 - If an exact match needs a specific HDRI, photographed environment or texture, build the closest procedural
   approximation and say so in scene.limitations (scene.match = "needs_hdri_or_textures")."""
 
@@ -156,7 +178,7 @@ def _mode_list(mode):
 def system_prompt(mode):
     """`mode` is one mode or a list of modes (a combined request)."""
     modes = _mode_list(mode)
-    parts = [COMMON_PROMPT]
+    parts = [COMMON_PROMPT, BLENDER_NOTES_PROMPT]
     if "material" in modes:
         parts.append(MATERIAL_PROMPT)
     if "environment" in modes or "composition" in modes:

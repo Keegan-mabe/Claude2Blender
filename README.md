@@ -6,7 +6,7 @@ and press **Generate with Claude**. Claude's change shows up for review, and
 nothing runs until you press **Apply**. Every applied change goes into a
 History with Undo and Redo.
 
-What it can do (v0.8):
+What it can do (v0.8.3):
 
 * **Material matching.** Select an object, or faces in Edit Mode, add a photo
   of a material, and Claude builds a photorealistic shader for exactly that
@@ -25,6 +25,12 @@ What it can do (v0.8):
   presets, notes and a storyboard, a background render queue with QA and
   delivery packs, a paired localhost companion page for pasting reference
   images, and an optional Codex backend next to Claude.
+* **Render Finish (new in 0.8.3).** A second, optional add-on: render a shot
+  once with its passes, then relight (LightMix), grade, add LUTs and effects as
+  Looks and export them in seconds, without rendering again.
+* **Claude Code skills (new in 0.8.3).** Blender skills for Claude Code (product
+  studio, Blender 5.x craft, launch films and more), plus short Blender 5.x
+  notes and real-world material values built into every Generate request.
 * **Safe by default.** Claude never runs code on its own. Preview flips between
   **Original** and **Proposed**, Preserve Geometry stops accidental mesh edits,
   and every change can be undone.
@@ -32,8 +38,9 @@ What it can do (v0.8):
 It uses **your own Claude Code sign-in**, so usage counts against your Claude
 plan. No API key is needed.
 
-Made by [Keegan O'Neill](https://keegan-oneill.com). See more of my work at
-**[keegan-oneill.com](https://keegan-oneill.com)**.
+Made by **[Keegan O'Neill](https://www.keegan-oneill.com)** and **[Ben Trost](https://www.bentrost.site)**.
+See more of our work at **[keegan-oneill.com](https://www.keegan-oneill.com)** and
+**[bentrost.site](https://www.bentrost.site)**.
 
 ---
 
@@ -47,7 +54,7 @@ you set it up, point it at this section and *Troubleshooting* below.
    * macOS / Linux: `curl -fsSL https://claude.ai/install.sh | bash`
    * Windows: `irm https://claude.ai/install.ps1 | iex`
    * Then open a new terminal, run `claude`, type `/login` and sign in.
-3. Download [`dist/claude2blender-0.8.2.zip`](dist/claude2blender-0.8.2.zip). Don't unzip it.
+3. Download [`dist/claude2blender-0.8.3.zip`](dist/claude2blender-0.8.3.zip). Don't unzip it.
 4. In Blender: **Edit → Preferences → Add-ons → ⌄ (top right) → Install from Disk…**,
    pick the zip and tick **Claude2Blender**.
 5. **Preferences → System → Network → Allow Online Access**: turn it on.
@@ -100,11 +107,13 @@ you set it up, point it at this section and *Troubleshooting* below.
   Claude **Pro, Max, Team or Enterprise** plan (or an Anthropic API key, if you
   prefer pay-as-you-go).
 * macOS, Windows or Linux. Clipboard paste of reference images was first run on
-  Windows; the macOS path is covered by a stand-in test but not yet run on a Mac.
+  Windows; the macOS path is covered by a stand-in test, and
+  `C2B_CLIPBOARD=1 blender -b --factory-startup --python tests/test_v08.py`
+  checks it against the real Mac clipboard.
 
 ## Install
 
-1. **Download** `claude2blender-0.8.2.zip` from the [`dist/`](dist/claude2blender-0.8.2.zip)
+1. **Download** `claude2blender-0.8.3.zip` from the [`dist/`](dist/claude2blender-0.8.3.zip)
    folder of this repository (open the file, then press the download button). Don't unzip it.
 2. In Blender, open **Edit → Preferences → Add-ons**.
 3. Click the **⌄** menu at the top right and choose **Install from Disk…**.
@@ -223,6 +232,46 @@ calls `assign_material(mat)`, which the add-on provides:
   object-level override so the others don't change.
 * Face targets on a mesh shared by linked duplicates can't be isolated, because
   the faces are the same data. The panel warns you when that happens.
+
+### Choosing the model
+
+Under **Backend** in the panel (and on the companion page, and in Preferences) a
+**Model** dropdown picks which model answers the next request:
+
+- **CLI default** passes no model, so Claude Code uses its own default.
+- **Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5** for Claude. Which ones you can
+  use depends on your plan.
+- **Custom…** sends any other name you type (an alias such as `opus`, or a full id).
+
+The choice is remembered per backend. Each answer in the conversation shows the
+model that gave it. If the CLI rejects a name the card says so and nothing is
+staged. The list lives in `claude2blender/models.json`; edit it to add a model
+without a code change.
+
+### Studio presets
+
+In Material mode, pick a preset from the dropdown under the mode (white dry-blast ABS, soft-touch
+black, vulcanized black, TPE, dot-grid rubber, brushed steel, scuffed copper, clear resin, PCB, glass,
+aluminium and more) and press **Use Preset**. No Claude call is made; the change is staged so you can
+Preview, Apply and Undo it like any other. Presets use texture packs when **Texture Library** in the
+add-on preferences points at them; otherwise they use procedural grain.
+
+### Studio styles
+
+In Environment mode, pick **Dark studio**, **High-key white** or **Colour gradient** and press
+**Use Style**: tuned lights placed around your product relative to the camera and sized from the
+product, a studio world and a floor or sweep. No Claude call is made, and the change is staged for
+Preview / Apply / Undo like any other. Your own lights are never changed. Sample renders:
+`tests/real_results/style_*.png`.
+
+### Measured lighting match
+
+In Environment mode, add a reference photo and press **Measure Lighting from Reference**. A
+background Blender renders a temporary copy of your scene under 25 soft test lights, a least-squares
+fit finds how strong and what colour each must be to reproduce the photo's shading, and the lights
+that matter are staged as real area lights for Preview / Apply / Undo. Your file is not changed while
+it measures. It matches light direction, balance and colour, not the camera or props. Side by side:
+`tests/real_results/refmatch_reference.png` vs `refmatch_matched.png`.
 
 ### Environment matching
 
@@ -414,6 +463,32 @@ Turn it off only when you want Claude to model.
 
 ---
 
+## Render Finish (second add-on)
+
+`render_finish/` is a separate, optional add-on. Render a shot once with its passes
+(light groups, AO, glossy, depth, Cryptomatte), then relight, grade, add LUTs, glow and
+lens effects as **Looks**, and export them without path-tracing again. Install
+[`dist/render_finish-0.1.1.zip`](dist/render_finish-0.1.1.zip) the same way as the main
+add-on; its panels are in the **Finish** tab. Details: [render_finish/README.md](render_finish/README.md).
+
+## Claude Code skills
+
+`skills/` holds Blender skills for Claude Code: a router (`claude4blender`), a product
+studio (`blender-studio`, which also drives Render Finish), a large Blender 5.x craft
+library with tested scripts (`blender-craft`), launch films (`saas-animation`), and
+notes for Hunyuan3D, UniRig and a render polish loop. Install them into
+`~/.claude/skills`:
+
+```
+./skills/install_skills.sh --dry-run   # macOS / Linux: preview
+./skills/install_skills.sh             # install, skipping existing copies
+.\skills\install_skills.ps1           # Windows (PowerShell)
+```
+
+Then ask Claude Code for things like "set up a studio light for this product". The
+add-on's own Generate requests already carry the most important Blender 5.x notes from
+these skills. Sources and licences: [skills/CREDITS.md](skills/CREDITS.md).
+
 ## How Generate with Claude works
 
 Blender starts your `claude` CLI on a background thread:
@@ -537,7 +612,11 @@ Claude2Blender/
 │   ├── render_queue.py, render_worker.py, render_analysis.py, delivery.py, encode_sequence.py
 │   ├── project_state.py      sidecar project state beside the .blend
 │   └── models.json, models.py, version.py
-├── dist/claude2blender-0.8.2.zip   ready-to-install zip
+├── render_finish/            Render Finish, the optional second add-on
+├── skills/                   Claude Code skills (install_skills.sh / .ps1)
+├── docs/                     render techniques notes and example renders
+├── dist/claude2blender-0.8.3.zip   ready-to-install zip
+├── dist/render_finish-0.1.1.zip    ready-to-install zip
 ├── LICENSE                   GNU GPL v3
 ├── tests/                    headless tests (no user files opened)
 └── build_zip.sh
@@ -556,6 +635,17 @@ python tests/test_materials.py           # faces/objects, preview, saving, image
 python tests/test_clipboard_mac.py       # macOS clipboard paste with osascript/sips faked (no Blender)
 python tests/test_scene.py               # v0.5 sample scenes: lighting, camera angle, exploded view,
                                          # refinements, undo/redo, Allowed Changes, Original/Proposed
+python tests/test_presets.py             # studio material presets, texture packs, Use Preset
+python tests/test_styles.py              # studio styles
+python tests/test_refmatch.py            # measured lighting match on a rendered reference
+python tests/test_quality.py
+python tests/test_backends.py            # Claude Code / Codex adapters with a stand-in CLI
+python tests/test_v08.py                 # companion, clipboard, sidecar project, versions
+                                         # (C2B_CLIPBOARD=1 adds a real clipboard check, Windows or macOS)
+blender -b --factory-startup --python tests/test_studio.py   # needs real Blender: background render queue
+blender -b --factory-startup --python tests/test_render_finish.py -- /tmp/rf_out
+# The stand-in CLI (tests/fake_cli.py) is a shebang script on macOS/Linux and a
+# claude.cmd shim on Windows, so the same tests run on both.
 C2B_REAL_CLAUDE=1 python tests/test_scene_real.py   # real Claude on rendered environment and
                                                     # composition references, with follow-ups
                                                     # (renders from the last run: tests/real_results/)
@@ -605,10 +695,15 @@ blender --background --factory-startup --python tests/test_headless.py
 
 ## Credits
 
-Created by **Keegan O'Neill**. Portfolio: **[keegan-oneill.com](https://keegan-oneill.com)**.
+Created by **Keegan O'Neill**, with **Ben Trost**.
+
+* Keegan O'Neill: **[www.keegan-oneill.com](https://www.keegan-oneill.com)**
+* Ben Trost: **[www.bentrost.site](https://www.bentrost.site)**
 
 Created with help from the community [Blender MCP](https://github.com/ahujasid/blender-mcp)
-project, which is not required to use the add-on.
+project, which is not required to use the add-on. The skills in `skills/` build on
+several open-source skill collections; see [skills/CREDITS.md](skills/CREDITS.md) for each
+source and its licence.
 
 ## License
 
@@ -617,8 +712,9 @@ project, which is not required to use the add-on.
 modify it, including for commercial work. If you share a modified version, you
 have to share your changes under the same licence too.
 
-Not required, but appreciated: if it helps your work, tag me on LinkedIn or
-link to [keegan-oneill.com](https://keegan-oneill.com).
+Not required, but appreciated: if it helps your work, tag us or link to
+[www.keegan-oneill.com](https://www.keegan-oneill.com) and
+[www.bentrost.site](https://www.bentrost.site).
 
 ## Roadmap
 
